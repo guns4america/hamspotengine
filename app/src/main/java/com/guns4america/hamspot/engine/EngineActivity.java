@@ -34,7 +34,7 @@ public class EngineActivity extends Activity {
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final ArrayList<UsbSerialDriver> choices=new ArrayList<>();
     private boolean busy=false, ready=false;
-    private File latest;
+    private File latest; private String incomingCsv; private boolean uv17r, genericRead, genericUpload, ft65Upload, experimentalUpload, verifiedDriver, invalidSelection; private String driverId, modelName, vendorName; private int driverBaud=9600; private boolean writing; private Button write; private int pendingVerificationCount; private String driverReadInstructions="", compatibilityOutcome="Not attempted"; private File pendingUpload;
     private final BroadcastReceiver receiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c, Intent i){
             if(!ACTION.equals(i.getAction()) || !busy) return;
@@ -50,7 +50,32 @@ public class EngineActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         usb=(UsbManager)getSystemService(USB_SERVICE);
-        returningCsv=Intent.ACTION_GET_CONTENT.equals(getIntent().getAction())&&"text/csv".equals(getIntent().getType());
+        returningCsv=Intent.ACTION_GET_CONTENT.equals(getIntent().getAction())&&"text/csv".equals(getIntent().getType()); uv17r=(returningCsv||Intent.ACTION_SEND.equals(getIntent().getAction()))&&"UV-17R".equals(getIntent().getStringExtra("radio_model"));
+        driverId=getIntent().getStringExtra("chirp_driver_id");
+        boolean tdH8="TIDRADIO_TD-H8".equals(driverId)&&"TIDRADIO".equals(getIntent().getStringExtra("radio_vendor"))&&"TD-H8".equals(getIntent().getStringExtra("radio_model"));
+        boolean ft65="Yaesu_FT-65R".equals(driverId)&&"Yaesu".equals(getIntent().getStringExtra("radio_vendor"))&&"FT-65R".equals(getIntent().getStringExtra("radio_model"));
+        verifiedDriver=tdH8||ft65;
+        genericUpload=Intent.ACTION_SEND.equals(getIntent().getAction())&&tdH8;
+        ft65Upload=Intent.ACTION_SEND.equals(getIntent().getAction())&&ft65;
+        experimentalUpload=Intent.ACTION_SEND.equals(getIntent().getAction())&&driverId!=null&&!driverId.isEmpty()&&!verifiedDriver;
+        genericUpload=genericUpload||ft65Upload||experimentalUpload;
+        genericRead=genericUpload||(returningCsv&&driverId!=null&&!driverId.isEmpty());
+        String requested=getIntent().getStringExtra("radio_model");
+        modelName=genericRead?requested:uv17r?"UV-17R":"UV-5R";
+        vendorName=genericRead?getIntent().getStringExtra("radio_vendor"):"Baofeng";
+        invalidSelection=(driverId!=null&&!genericRead)||(genericRead&&(modelName==null||vendorName==null))||
+            (!genericRead&&requested!=null&&!requested.equals("UV-5R")&&!requested.equals("UV-17R"));
+        if(Intent.ACTION_SEND.equals(getIntent().getAction()) && "text/csv".equals(getIntent().getType())){
+            Uri uri=getIntent().getData();
+            if(uri!=null && "content".equals(uri.getScheme()) &&
+                (getPackageName().endsWith(".preview")?"com.guns4america.hamspot.preview.files":"com.guns4america.hamspot.files").equals(uri.getAuthority())){
+                try(InputStream in=getContentResolver().openInputStream(uri); ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    if(in==null)throw new IOException("Cannot open memory list");
+                    byte[] buffer=new byte[8192];for(int n;(n=in.read(buffer))>=0;){if(out.size()+n>5000000)throw new IOException("CSV too large");out.write(buffer,0,n);}
+                    incomingCsv=out.toString("UTF-8");
+                }catch(Exception e){android.util.Log.w("HamSpotEngine","Cannot accept write project",e);}
+            }
+        }
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,new IntentFilter(ACTION),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,new IntentFilter(ACTION));
         ScrollView scroll=new ScrollView(this);
@@ -63,15 +88,23 @@ public class EngineActivity extends Activity {
         });
         scroll.addView(ll);setContentView(scroll);scroll.requestApplyInsets();
         TextView heading=txt("HamSpot  /  Programmer",24);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setTextColor(0xff36b9e9);add(ll,heading);
-        add(ll,txt("Powered by CHIRP • Read-only preview",16));
-        TextView radioTitle=txt("Baofeng UV-5R",21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle);
-        add(ll,txt("Connect the programming cable, power on the radio, and select a quiet channel. If RepeaterBook is connected to USB, open its Android notification and select Disconnect before reading. Close other programming apps and their engines if needed.",15));
+        add(ll,txt(genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP • UV-5R programming preview",16));
+        TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle);
+        add(ll,txt(genericRead?"Follow the selected CHIRP driver instructions below. Close other programming apps and disconnect any competing USB session before reading.": "Radio connection order:\n1. Remove the radio from the charging dock and turn it OFF.\n2. Connect the programming cable to the radio and your phone while the radio is OFF.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed, then read or write.\n\nIf the radio was already on when connected, turn it off and reconnect the cable before powering on. Close other programming apps and disconnect RepeaterBook USB if connected.",15));
+        TextView driverInstructions=txt("",15);if(genericRead)add(ll,driverInstructions);
         cables=new Spinner(this);cables.setPadding(dp(12),dp(12),dp(12),dp(12));cables.setBackground(surface(0xff203747,0xff38566a,12));add(ll,cables);
         refresh=button("Refresh USB devices",()->scan());add(ll,refresh);
-        standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);add(ll,standardLines);
-        relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);add(ll,relaxedTiming);
-        read=button("Read radio",()->confirm());add(ll,read);
-        retry=button("Retry read",()->{scan();if(!choices.isEmpty())confirm();});add(ll,retry);retry.setVisibility(View.GONE);
+        standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);if(!genericRead)add(ll,standardLines);
+        relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);if(!genericRead)add(ll,relaxedTiming);else add(ll,txt("Serial timing, baud rate and control lines are managed by the selected CHIRP driver.",14));
+        read=button("Read radio",()->{writing=false;confirm();});add(ll,read);
+        if(Intent.ACTION_SEND.equals(getIntent().getAction())&&!invalidSelection&&(!genericRead||genericUpload)){
+            add(ll,txt(incomingCsv==null?"No valid HamSpot channel list received. Return to HamSpot and try again.":genericUpload?"HamSpot project received. Only reviewed updates and explicit deletions will be uploaded.":"HamSpot channel list received. Only listed memory slots will be updated; unlisted slots are retained.",15));
+            write=button("Write radio",()->new AlertDialog.Builder(this).setTitle(ft65Upload?"Program FT-65R memories?":experimentalUpload?"Experimental programming: "+modelName:genericUpload?"Program TD-H8 memories?":uv17r?"Program UV-17R memories?":"Write UV-5R channels?")
+                 .setMessage((experimentalUpload?"Experimental: this radio is not hardware verified in HamSpot. Use at your own risk. A failed upload may corrupt radio settings. Export your backup and follow the driver instructions.\n\n":"")+"Connect while OFF, then power ON outside the charging dock. "+"A fresh backup and complete change review are required. Verification will follow the upload. For Baofeng radios you will be asked to power-cycle first."+" No write packets will be sent until approval.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Read and review",(d,w)->{writing=true;begin();}).show());
+            add(ll,write);
+        }
+        retry=button("Retry read",()->{scan();if(!choices.isEmpty()){writing=false;confirm();}});add(ll,retry);retry.setVisibility(View.GONE);
         conflictSettings=button("Open RepeaterBook app settings",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:com.zbm2.repeaterbook")));}catch(Exception e){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}});add(ll,conflictSettings);conflictSettings.setVisibility(View.GONE);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));add(ll,progress);
         status=txt("Loading the official CHIRP driver…",16);status.setPadding(dp(16),dp(14),dp(16),dp(14));status.setBackground(surface(0xff203747,0xff38566a,16));add(ll,status);
@@ -79,27 +112,61 @@ public class EngineActivity extends Activity {
         if(returningCsv){returnCsv=button("Use latest read in HamSpot",()->returnLatestCsv());add(ll,returnCsv);}
         exportCsv=button("Export memories (CHIRP CSV)",()->export("memories.csv","text/csv",21));add(ll,exportCsv);
         exportImage=button("Export original radio image",()->export("original.img","application/octet-stream",22));add(ll,exportImage);
-        add(ll,txt("Writing is not implemented. CHIRP is licensed under GPLv3. Source revision 8e8626a6fe53. See project source and COPYING.",14));
-        File directory=new File(getNoBackupFilesDir(),"reads");
+        add(ll,button("Report radio compatibility",()->{
+            String message="HamSpot Programming Engine compatibility report\nRadio: "+vendorName+" "+modelName+"\nCHIRP driver: "+(driverId==null?"Dedicated":driverId)+"\nEngine: 0.13 / CHIRP 8e8626a6fe53\nAndroid: "+Build.VERSION.RELEASE+"\nOutcome: "+compatibilityOutcome+"\nDescribe the issue and USB cable: ";
+            Intent report=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"HamSpot radio compatibility").putExtra(Intent.EXTRA_TEXT,message);
+            startActivity(Intent.createChooser(report,"Share compatibility report"));
+        }));
+        add(ll,txt("Experimental writing requires a confirmed HamSpot project and fresh backup. CHIRP is licensed under GPLv3. Source revision 8e8626a6fe53. See project source and COPYING.",14));
+        File directory=backupDirectory();
         File[] past=directory.listFiles(f->f.isDirectory()&&new File(f,"original.img").isFile());
         if(past!=null&&past.length>0){Arrays.sort(past,Comparator.comparingLong(File::lastModified).reversed());latest=past[0];}
         scan();
         executor.execute(()->{try {
+            if(invalidSelection)throw new IOException("Unsupported or invalid radio selection. Launch a matching project from HamSpot.");
             if(!Python.isStarted())Python.start(new AndroidPlatform(this));
-            String driver=Python.getInstance().getModule("engine").callAttr("self_test").toString();
-            runOnUiThread(()->{ready=true;status.setText("Ready: "+driver);update();});
+            String driver;
+            String instructions="";
+            if(genericRead){
+                org.json.JSONObject info=new org.json.JSONObject(Python.getInstance().getModule("universal").callAttr("driver_info",driverId,vendorName,modelName).toString());
+                driver=info.getString("name");driverBaud=info.getInt("baud");instructions=info.optString("instructions");
+            }else driver=Python.getInstance().getModule("engine").callAttr("self_test").toString();
+            final String prompt=instructions;
+            runOnUiThread(()->{ready=true;status.setText("Ready: "+(uv17r?"UV-17R (UV-17Pro compatibility)":driver)+(genericRead?(verifiedDriver?" - hardware-verified channel programming":" - experimental programming, not hardware verified"):" - hardware-verified channel programming"));if(genericRead){driverReadInstructions=prompt;driverInstructions.setText("CHIRP driver instructions:\n"+prompt);}update();});
         }catch(Throwable e){runOnUiThread(()->{status.setText("Engine initialization failed: "+e.getMessage());update();});}});
+    }
+    private File backupDirectory(){
+        if(invalidSelection)return new File(getNoBackupFilesDir(),"invalid_selection");
+        if(!genericRead)return new File(getNoBackupFilesDir(),uv17r?"reads_uv17r":"reads");
+        return driverBackupDirectory(driverId,vendorName,modelName);
+    }
+    private File driverBackupDirectory(String id,String vendor,String model){
+        String key=android.util.Base64.encodeToString((id+"\n"+vendor+"\n"+model).getBytes(java.nio.charset.StandardCharsets.UTF_8),android.util.Base64.URL_SAFE|android.util.Base64.NO_WRAP|android.util.Base64.NO_PADDING);
+        return new File(getNoBackupFilesDir(),"driver_reads/"+key);
+    }
+    private org.json.JSONObject readIdentity(File folder)throws Exception{
+        File file=new File(folder,"identity.json");
+        if(!file.isFile()||file.length()>16384)throw new IOException("Missing driver identity");
+        return new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()),java.nio.charset.StandardCharsets.UTF_8));
+    }
+    private boolean acceptedIdentity(String id,String vendor,String model){
+        if(driverId.equals(id)&&vendorName.equals(vendor)&&modelName.equals(model))return true;
+        return "TIDRADIO_TD-H8".equals(driverId)&&"TIDRADIO".equals(vendor)&&(
+            ("TIDRADIO_TD-H8-HAM".equals(id)&&"TD-H8-HAM".equals(model))||
+            ("TIDRADIO_TD-H8-GMRS".equals(id)&&"TD-H8-GMRS".equals(model))||
+            ("TIDRADIO_TD-H8-HAM_G3".equals(id)&&"TD-H8-HAM (G3)".equals(model)));
+
     }
     private void scan(){
         if(busy)return;
         choices.clear();choices.addAll(UsbSerialProber.getDefaultProber().findAllDrivers(usb));
         ArrayList<String> names=new ArrayList<>();
         for(UsbSerialDriver d:choices){UsbDevice device=d.getDevice();names.add((device.getProductName()==null?"USB serial cable":device.getProductName())+String.format(Locale.US," (%04X:%04X)",device.getVendorId(),device.getProductId()));}
-        if(names.isEmpty())names.add("No USB serial cable detected");
+        if(names.isEmpty())names.add("No USB cable detected - connect with radio OFF, then power ON");
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);cables.setAdapter(adapter);update();
     }
-    private void update(){read.setEnabled(ready&&!busy&&!choices.isEmpty());refresh.setEnabled(!busy);cables.setEnabled(!busy);if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
-    private void confirm(){new AlertDialog.Builder(this).setTitle("Read UV-5R?").setMessage("Read only. No radio memory changes will be sent. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->begin()).show();}
+    private void update(){read.setEnabled(ready&&!busy&&!choices.isEmpty());if(write!=null)write.setEnabled(ready&&!busy&&!choices.isEmpty()&&incomingCsv!=null&&pendingVerificationCount==0);refresh.setEnabled(!busy);cables.setEnabled(!busy);if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
+    private void confirm(){new AlertDialog.Builder(this).setTitle("Read "+modelName+"?").setMessage(genericRead?"Follow the CHIRP driver instructions:\n"+driverReadInstructions+"\n\nRead operation only; keep the cable connected until done.":"Make sure the radio was connected while OFF, then powered ON, outside its charging dock. Read operation only; no upload will be requested. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->begin()).show();}
     private void begin(){
         if(busy||choices.isEmpty())return;
         selected=choices.get(cables.getSelectedItemPosition());retry.setVisibility(View.GONE);conflictSettings.setVisibility(View.GONE);busy=true;progress.setProgress(0);update();
@@ -107,28 +174,42 @@ public class EngineActivity extends Activity {
         else {status.setText("Waiting for USB permission…");try{usb.requestPermission(selected.getDevice(),PendingIntent.getBroadcast(this,0,new Intent(ACTION).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}catch(Exception e){finishRead(e.toString(),false);}}
     }
     private void runRead(){
-        status.setText("Connecting at 9,600 baud…");
+        status.setText(genericRead?"Connecting using CHIRP driver ("+driverBaud+" baud)...":uv17r?"Connecting at 115,200 baud...":"Connecting at 9,600 baud...");
         final UsbSerialDriver driver=selected;
         final boolean assertLines=standardLines.isChecked();
-        final boolean pace=relaxedTiming.isChecked();
+        final boolean pace=relaxedTiming.isChecked(); final boolean upload=writing; final String project=incomingCsv; final String deletes=genericUpload||!genericRead?getIntent().getStringExtra("delete_slots"):null;
         if(!USB_ACTIVE.compareAndSet(false,true)){finishRead("Another engine read is still releasing USB. Try again shortly.",false);return;}
         executor.execute(()->{
             UsbDeviceConnection connection=null;UsbSerialPort port=null;SerialBridge bridge=null;
-            File folder=null;int count=-1;String failure=null;
+            File folder=null;int count=-1;String failure=null,detectedLabel=null,followupState="";boolean memoryWriteAttempted=false;
             try{
                 if(destroyed)throw new IOException("Read canceled");
                 connection=usb.openDevice(driver.getDevice());if(connection==null)throw new IOException("USB device unavailable");
-                port=driver.getPorts().get(0);port.open(connection);port.setParameters(9600,8,UsbSerialPort.STOPBITS_1,UsbSerialPort.PARITY_NONE);
+                port=driver.getPorts().get(0);port.open(connection);port.setParameters(genericRead?driverBaud:uv17r?115200:9600,8,UsbSerialPort.STOPBITS_1,UsbSerialPort.PARITY_NONE);
                 try{port.setDTR(assertLines);port.setRTS(assertLines);}catch(UnsupportedOperationException ignored){}
                 try{port.purgeHwBuffers(true,true);}catch(UnsupportedOperationException ignored){}
                 Thread.sleep(180);
-                bridge=new SerialBridge(port,pace);
-                folder=new File(getNoBackupFilesDir(),"reads/"+System.currentTimeMillis()+"-"+UUID.randomUUID());
+                bridge=new SerialBridge(port,!genericRead&&pace); bridge.uv17=uv17r; bridge.uploadRequested=upload; bridge.generic=genericRead;bridge.driverUpload=genericUpload&&upload;
+                folder=new File(genericRead&&!upload?new File(getNoBackupFilesDir(),"pending_driver_reads"):backupDirectory(),System.currentTimeMillis()+"-"+UUID.randomUUID());
                 if(!folder.mkdirs())throw new IOException("Cannot create backup folder");
-                count=Python.getInstance().getModule("engine").callAttr("read_uv5r",bridge,folder.getAbsolutePath()).toInt();
+                count=genericUpload&&upload ? Python.getInstance().getModule(experimentalUpload?"experimental_upload":ft65Upload?"ft65_upload":"tdh8_upload").callAttr("write_radio",bridge,folder.getAbsolutePath(),project,driverId,vendorName,modelName,deletes==null?"":deletes).toInt() : genericRead ? Python.getInstance().getModule("universal").callAttr("read_radio",bridge,folder.getAbsolutePath(),driverId,vendorName,modelName).toInt() : upload ? (uv17r?Python.getInstance().getModule("engine").callAttr("write_uv17r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt():Python.getInstance().getModule("engine").callAttr("write_uv5r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt()) : Python.getInstance().getModule("engine").callAttr(uv17r?"read_uv17r":"read_uv5r",bridge,folder.getAbsolutePath()).toInt();
+                if(genericRead&&!upload){
+                    org.json.JSONObject identity=readIdentity(folder);
+                    String id=identity.getString("id"),vendor=identity.getString("vendor"),model=identity.getString("model");
+                    if(!driverId.equals(identity.getString("requestedId"))||!acceptedIdentity(id,vendor,model))throw new IOException("Detected driver identity not allowed for this selection");
+                    File root=driverBackupDirectory(id,vendor,model);
+                    if(!root.isDirectory()&&!root.mkdirs())throw new IOException("Cannot create detected radio backup directory");
+                    File destination=new File(root,folder.getName());
+                    if(destination.exists()||!folder.renameTo(destination))throw new IOException("Cannot publish detected radio backup");
+                    folder=destination;detectedLabel=vendor+" "+model;
+                }
+                if(!upload){
+                    try{followupState=Python.getInstance().getModule("write_verification").callAttr("compare_pending",modelName,folder.getAbsolutePath()).toString();}
+                    catch(Exception ex){android.util.Log.w("HamSpotEngine","Pending verification could not be compared",ex);}
+                }
             }catch(Throwable e){
                 final String diagnostics=bridge==null?"":bridge.summary();
-                failure="Read failed: "+e.getMessage()+"\n"+diagnostics;
+                memoryWriteAttempted=bridge!=null&&bridge.memoryWriteAttempted; failure=(upload?(memoryWriteAttempted?"Upload failed: ":"Write preparation failed: "):"Read failed: ")+e.getMessage()+"\n"+diagnostics;
                 android.util.Log.w("HamSpotEngine",failure);
             }finally{
                 // Close both resources before reporting completion or enabling a new operation.
@@ -136,16 +217,45 @@ public class EngineActivity extends Activity {
                 try{if(connection!=null)connection.close();}finally{USB_ACTIVE.set(false);}
                 USB_ACTIVE.set(false);
             }
-            final File result=folder;final int n=count;final String error=failure;
+            final File result=folder;final int n=count;final String error=failure;final String identified=detectedLabel;final boolean wrote=memoryWriteAttempted;final String followup=followupState;
             runOnUiThread(()->{
                 if(destroyed)return;
-                if(result!=null&&new File(result,"original.img").isFile())latest=result;
+                if(result!=null&&new File(result,"original.img").isFile()&&(!genericRead||error==null||(genericUpload&&upload))&&pendingUpload==null)latest=result;
+                compatibilityOutcome=(upload?"Write":"Read")+(error==null?" completed":" failed");
                 if(error==null){
                     progress.setProgress(100);
-                    finishRead("Read complete: "+n+" memories. Original backup saved. USB released.",true);
-                }else finishRead(error,false);
+                    if(upload){
+                        String verification="manual";
+                        if((genericUpload||!genericRead)&&n>0){try{File vf=new File(result,"verification.json");if(vf.length()>16384)throw new IOException("Invalid verification report");verification=new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(vf.toPath()),java.nio.charset.StandardCharsets.UTF_8)).getString("state");}catch(Exception ex){verification="pending";}}
+                        compatibilityOutcome="Write: "+verification;
+                        String complete="Upload acknowledged: "+n+" changed memories. Original backup saved. USB released. ";
+                        String details=verification.equals("verified")?"Automatic readback matched the entire clone image.":verification.equals("channels_verified")?"All channel data and names matched. Non-channel bytes differ; inspect the backup if needed.":verification.equals("mismatch")?"READBACK MISMATCH. Do not retry until you inspect the radio and backup.": "Verification pending. Follow the driver instructions, power-cycle if required, and read again before another write.";
+                        finishRead(n<0?"Write canceled. Original backup saved. No upload was attempted.":n==0?"No radio changes needed. Fresh backup saved. USB released.":complete+details,true);
+                        if(n>=0)setResult(RESULT_OK,new Intent().putExtra("written_count",n).putExtra("verification",verification));else setResult(RESULT_CANCELED);
+                        if((!genericRead||experimentalUpload)&&n>0&&verification.equals("pending")){
+                            pendingVerificationCount=n;pendingUpload=result;update();showPowerCycle();
+                        }
+                    } else {
+                        String verificationNotice=followup.equals("verified")?"\nPrevious upload verified: entire clone image matched.":followup.equals("channels_verified")?"\nPrevious upload verified: all channel data and names matched. Non-channel bytes differ.":followup.equals("mismatch")?"\nPrevious upload readback differs. Confirm this is the same radio and inspect the original backup before writing.":"";
+                        if(pendingVerificationCount>0&&!followup.isEmpty()){
+                            compatibilityOutcome="Verification: "+followup;
+                            int completed=pendingVerificationCount;
+                            setResult(RESULT_OK,new Intent().putExtra("written_count",completed).putExtra("verification",followup));
+                            if(followup.equals("verified")||followup.equals("channels_verified")){pendingVerificationCount=0;pendingUpload=null;}
+                            finishRead("Verification read complete: "+n+" memories. Original pre-write backup retained. USB released."+verificationNotice,true);
+                        }else finishRead("Read complete: "+n+" memories."+(identified==null?"":"\nDetected: "+identified)+"\nOriginal backup saved. USB released."+verificationNotice,true);
+                    }
+                }else {if(upload){finishRead(error+(wrote?"\n\nUpload may be incomplete. Retain the backup and read the radio before trying again.":"\n\nNo memory write packets were attempted. Correct the issue and retry."),false);retry.setVisibility(View.GONE);}else finishRead(error,false);}
             });
         });
+    }
+    private void showPowerCycle(){
+        if(destroyed||isFinishing())return;
+        new AlertDialog.Builder(this).setTitle(experimentalUpload?"Prepare radio for verification":"Power-cycle "+modelName)
+            .setMessage(experimentalUpload?"Upload complete. USB has been released. Follow your radio driver instructions to return to normal operation, and power-cycle if required. When ready, tap Verify radio for a fresh read-only clone.":"Upload complete. USB has been released.\n\n1. Turn the radio OFF.\n2. Leave the programming cable connected.\n3. Turn the radio back ON and wait for it to start.\n\nTap Verify radio only when it is back on. Verification reads the radio without writing anything.")
+            .setNegativeButton("Verify later",null)
+            .setPositiveButton("Verify radio",(d,w)->{writing=false;scan();if(!choices.isEmpty()){begin();}else{status.setText("Verification pending. Reconnect the cable with the radio OFF, turn it ON, then tap Read radio.");update();}})
+            .show();
     }
     private void returnLatestCsv(){
         if(!returningCsv||busy||latest==null)return;
@@ -155,35 +265,162 @@ public class EngineActivity extends Activity {
             if(source.length()>5_000_000)throw new IOException("CSV too large");
             File shareDir=new File(getCacheDir(),"radio_csv/"+UUID.randomUUID());
             if(!shareDir.mkdirs())throw new IOException("Cannot prepare CSV");
-            File dest=new File(shareDir,"UV5R-memories.csv");
+            File dest=new File(shareDir,"radio-memories.csv");
             try(InputStream in=new FileInputStream(source);OutputStream out=new FileOutputStream(dest)){
                 byte[] buffer=new byte[8192];for(int n;(n=in.read(buffer))>=0;)out.write(buffer,0,n);
             }
             Uri uri=FileProvider.getUriForFile(this,getPackageName()+".csv",dest);
-            Intent data=new Intent().setDataAndType(uri,"text/csv").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            String actualId=driverId,actualVendor=vendorName,actualModel=modelName;
+            if(genericRead&&new File(latest,"identity.json").isFile()){
+                org.json.JSONObject identity=readIdentity(latest);
+                actualId=identity.getString("id");actualVendor=identity.getString("vendor");actualModel=identity.getString("model");
+                if(!acceptedIdentity(actualId,actualVendor,actualModel))throw new IOException("Backup driver does not match the selected radio family");
+            }
+            Intent data=new Intent().putExtra("radio_model",actualModel).putExtra("radio_vendor",actualVendor).putExtra("chirp_driver_id",actualId).putExtra("requested_chirp_driver_id",driverId).setDataAndType(uri,"text/csv").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            File followupFile=new File(latest,"followup_verification.json");
+            if(followupFile.isFile()&&followupFile.length()<16384){
+                try{data.putExtra("followup_verification",new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(followupFile.toPath()),java.nio.charset.StandardCharsets.UTF_8)).optString("state"));}catch(Exception ignored){}
+            }
             data.setClipData(ClipData.newRawUri("Radio memories",uri));
             setResult(RESULT_OK,data);finish();
         }catch(Exception e){status.setText("Cannot return CSV: "+e.getMessage());}
     }
-    private void finishRead(String text,boolean success){busy=false;status.setText(text);if(!success){progress.setProgress(0);retry.setVisibility(View.VISIBLE);if(text.startsWith("Read failed:")){conflictSettings.setVisibility(View.VISIBLE);status.append("\n\nPossible USB conflict: RepeaterBook or another app may be accessing the cable. Open the RepeaterBook notification and select Disconnect, then tap Retry read. If that does not work, force-stop the competing app in Android settings or reconnect the cable. This warning does not confirm USB ownership.");}}update();}
+    private void finishRead(String text,boolean success){busy=false;status.setText(text);if(!success){progress.setProgress(0);retry.setVisibility(View.VISIBLE);if(text.startsWith("Read failed:")){conflictSettings.setVisibility(View.VISIBLE);status.append("\n\nFirst, remove the radio from its charging dock. Turn it OFF, reconnect the programming cable, then turn it ON. Refresh USB devices and retry.\n\nPossible USB conflict: RepeaterBook or another app may be accessing the cable. Open the RepeaterBook notification and select Disconnect, then tap Retry read. If that does not work, force-stop the competing app in Android settings or reconnect the cable. This warning does not confirm USB ownership.");}}update();}
     public class SerialBridge {
-        private final UsbSerialPort port;
+        private final UsbSerialPort port; private boolean generic, driverUpload, uploadRequested, writesEnabled, reviewApproved, memoryWriteAttempted, uv17; private final ArrayDeque<String> authorizedUV17Frames=new ArrayDeque<>(); private byte[] driverImage; private int nextDriverAddress;
+        public boolean confirmWrite(String review) throws IOException {
+            if(!uploadRequested||destroyed||writesEnabled)throw new IOException("Review not authorized");
+            CountDownLatch response=new CountDownLatch(1);
+            AtomicBoolean approved=new AtomicBoolean(false), expired=new AtomicBoolean(false);
+            java.util.concurrent.atomic.AtomicReference<AlertDialog> dialogRef=new java.util.concurrent.atomic.AtomicReference<>();
+            runOnUiThread(()->{
+                if(destroyed||expired.get()){response.countDown();return;}
+                AlertDialog dialog=new AlertDialog.Builder(EngineActivity.this)
+                    .setTitle(driverUpload||!uv17?"Review full-image upload":"Review channel block upload")
+                    .setMessage(review+"\n\nFresh original image saved. Keep the radio on battery power, cable attached, and do not interrupt the upload.")
+                    .setNegativeButton("Cancel",(d,w)->response.countDown())
+                    .setPositiveButton(driverUpload||!uv17?"Upload full image":"Upload reviewed blocks",(d,w)->{approved.set(true);response.countDown();})
+                    .setOnCancelListener(d->response.countDown()).create();
+                dialogRef.set(dialog);dialog.show();
+            });
+            try {
+                reviewApproved=response.await(90,TimeUnit.SECONDS)&&approved.get()&&!destroyed;
+                return reviewApproved;
+            }catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+            finally{
+                expired.set(true);
+                runOnUiThread(()->{AlertDialog dialog=dialogRef.get();if(dialog!=null&&dialog.isShowing())dialog.dismiss();});
+            }
+        }
+        public void enableWrites(String raw) throws IOException {if(generic||uv17||!uploadRequested||!reviewApproved||destroyed||raw==null||!raw.matches("[0-9a-f]+")||(raw.length()!=0x1808*2&&raw.length()!=0x1948*2&&raw.length()!=0x1950*2))throw new IOException("UV-5R upload not authorized");driverImage=new byte[raw.length()/2];for(int i=0;i<driverImage.length;i++)driverImage[i]=(byte)Integer.parseInt(raw.substring(i*2,i*2+2),16);reviewApproved=false;writesEnabled=true;}
+        public void enableUV17Write(String batch) throws IOException {
+            if(!uv17||!uploadRequested||!reviewApproved||destroyed||batch==null||batch.length()>68500)throw new IOException("UV-17R upload not authorized");
+            ArrayDeque<String> frames=new ArrayDeque<>();
+            int previous=-1;
+            for(String frame:batch.split(",",-1)){
+                if(!frame.matches("57[0-9a-f]{4}40[0-9a-f]{128}"))throw new IOException("Invalid UV-17R frame");
+                int address=Integer.parseInt(frame.substring(2,6),16);
+                if(address%64!=0||address<=previous||address+64>32000)throw new IOException("UV-17R unauthorized block address");
+                frames.addLast(frame);previous=address;
+            }
+            if(frames.isEmpty())throw new IOException("No reviewed UV-17R frames");
+            authorizedUV17Frames.clear();authorizedUV17Frames.addAll(frames);reviewApproved=false;writesEnabled=true;
+        }
+        public void enableDriverUpload(String raw) throws IOException {
+            if(!driverUpload||ft65Upload||!reviewApproved||destroyed||!raw.matches("503331313833ffff[0-9a-f]{15872}"))throw new IOException("TD-H8 upload not authorized");
+            driverImage=new byte[raw.length()/2];for(int i=0;i<driverImage.length;i++)driverImage[i]=(byte)Integer.parseInt(raw.substring(i*2,i*2+2),16);
+            reviewApproved=false;nextDriverAddress=0;writesEnabled=true;
+        }
+        public void enableFT65Upload(String raw) throws IOException {
+            if(!driverUpload||!ft65Upload||!reviewApproved||destroyed||raw==null||!raw.matches("[0-9a-f]{17056}"))throw new IOException("FT-65R upload not authorized");
+            driverImage=new byte[raw.length()/2];for(int i=0;i<driverImage.length;i++)driverImage[i]=(byte)Integer.parseInt(raw.substring(i*2,i*2+2),16);
+            reviewApproved=false;nextDriverAddress=16;writesEnabled=true;
+        }
+        public void enableExperimentalUpload()throws IOException{
+            if(!generic||!experimentalUpload||!driverUpload||!uploadRequested||!reviewApproved||destroyed||writesEnabled)throw new IOException("Experimental upload not authorized");
+            reviewApproved=false;writesEnabled=true;
+        }
+        public void writeExperimentalHex(String hex,int timeout)throws IOException{
+            requireGeneric();
+            if(!experimentalUpload||!uploadRequested||!writesEnabled||hex==null||hex.length()>2097152||hex.length()%2!=0)throw new IOException("Experimental upload frame not authorized");
+            byte[] data=new byte[hex.length()/2];for(int i=0;i<data.length;i++)data[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+            memoryWriteAttempted=true;port.write(data,Math.max(1,Math.min(timeout,30000)));tx+=data.length;
+        }
+        public void disableWrites(){writesEnabled=false;authorizedUV17Frames.clear();driverImage=null;}
         private final ArrayDeque<Byte> queue=new ArrayDeque<>();
         private int tx=0,rx=0,emptyReads=0,pacedWrites;private String firstHeader="";private boolean blockStarted=false;private StringBuilder handshake=new StringBuilder();
         public String summary(){return "USB TX "+tx+" B / RX "+rx+" B / timeouts "+emptyReads+"\nHandshake: "+handshake+"\nFirst block header: "+firstHeader;}
         SerialBridge(UsbSerialPort p,boolean pace){port=p;pacedWrites=pace?64:0;}
+        private void requireGeneric() throws IOException {if(!generic||(uploadRequested&&!driverUpload)||destroyed)throw new IOException("Generic driver transport not authorized");}
+        public void configureSerial(int baud,int bits,double stop,String parity)throws IOException{
+            requireGeneric();
+            int p;switch(parity){case "N":p=UsbSerialPort.PARITY_NONE;break;case "E":p=UsbSerialPort.PARITY_EVEN;break;case "O":p=UsbSerialPort.PARITY_ODD;break;case "M":p=UsbSerialPort.PARITY_MARK;break;case "S":p=UsbSerialPort.PARITY_SPACE;break;default:throw new IOException("Unsupported parity");}
+            int st=stop==1?UsbSerialPort.STOPBITS_1:stop==2?UsbSerialPort.STOPBITS_2:stop==1.5?UsbSerialPort.STOPBITS_1_5:-1;
+            if(st<0||baud<=0||bits<5||bits>8)throw new IOException("Unsupported serial parameters");
+            port.setParameters(baud,bits,st,p);
+        }
+        public void setDtr(boolean value)throws IOException{requireGeneric();try{port.setDTR(value);}catch(UnsupportedOperationException ex){if(value)throw new IOException("Cable does not support DTR",ex);}}
+        public void setRts(boolean value)throws IOException{requireGeneric();try{port.setRTS(value);}catch(UnsupportedOperationException ex){if(value)throw new IOException("Cable does not support RTS",ex);}}
+        public void resetOutput()throws IOException{requireGeneric();port.purgeHwBuffers(true,false);}
+        public int availableBytes()throws IOException{requireGeneric();if(queue.isEmpty()){byte[] buffer=new byte[256];int n=port.read(buffer,1);for(int i=0;i<n;i++)queue.addLast(buffer[i]);}return queue.size();}
+        public void writeDriverHex(String hex,int timeout)throws IOException{
+            requireGeneric();
+            if(hex.length()>131072||hex.length()%2!=0)throw new IOException("Invalid driver frame");
+            byte[] b=new byte[hex.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+            if(driverUpload&&ft65Upload){
+                int address=b.length>=4?((b[1]&255)<<8)|(b[2]&255):-1;
+                boolean read=b.length==4&&b[0]==0x52&&b[3]==16&&address%16==0&&address>=0&&address<0x2150;
+                boolean hello=hex.equals("50524f4752414d")||hex.equals("02");
+                boolean end=hex.equals("454e44")&&(!writesEnabled||nextDriverAddress==16||nextDriverAddress==0x2150);
+                boolean block=writesEnabled&&driverImage!=null&&b.length==22&&b[0]==0x57&&b[3]==16&&address==nextDriverAddress&&address>=16&&address<0x2150;
+                if(block){
+                    int sum=(b[1]&255)+(b[2]&255)+(b[3]&255);
+                    for(int i=0;i<16;i++){if(b[i+4]!=driverImage[address+i])throw new IOException("FT-65R block differs from approved image");sum+=b[i+4]&255;}
+                    if((sum&255)!=(b[20]&255)||b[21]!=6)throw new IOException("FT-65R invalid checksum or terminator");
+                    memoryWriteAttempted=true;nextDriverAddress+=16;
+                }
+                if(!read&&!hello&&!block&&!end)throw new IOException("FT-65R unauthorized frame");
+            }else if(driverUpload&&!experimentalUpload){
+                int address=b.length>=4?((b[1]&255)<<8)|(b[2]&255):-1;
+                boolean read=b.length==4&&b[0]==0x52&&b[3]==32&&address%32==0&&address<0x2000;
+                boolean hello=hex.equals("50564f4a481c14")||hex.equals("02")||hex.equals("06")||hex.equals("50564f4a483c14");
+                boolean block=writesEnabled&&driverImage!=null&&b.length==37&&b[0]==0x57&&b[3]==32&&address==nextDriverAddress&&address<0x1f00;
+                if(block){int sum=0;for(int i=0;i<32;i++){if(b[i+4]!=driverImage[address+8+i])throw new IOException("TD-H8 block differs from approved image");sum+=b[i+4]&255;}if((sum&255)!=(b[36]&255))throw new IOException("TD-H8 invalid checksum");memoryWriteAttempted=true;nextDriverAddress+=32;}
+                boolean end=writesEnabled&&nextDriverAddress==0x1f00&&hex.equals("45");
+                if(!read&&!hello&&!block&&!end)throw new IOException("TD-H8 unauthorized frame");
+            }
+            port.write(b,Math.max(1,Math.min(timeout,30000)));tx+=b.length;
+        }
         public void writeHex(String hex)throws IOException{
             if(destroyed)throw new IOException("Read canceled");
             byte[] b=new byte[hex.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
-            // Second independent read-only gate.
-            if(b.length!=1&&(b.length!=4||b[0]!=0x53))throw new IOException("Write commands are disabled");
+            // Independent serial gate: upload frames require confirmed, validated write mode.
+            if(generic)throw new IOException("Use driver-controlled read transport");
+            if(uv17){
+                int address=b.length==4?((b[1]&255)<<8)|(b[2]&255):-1;
+                boolean block=b.length==4&&b[0]==0x52&&b[3]==0x40&&address%64==0&&
+                    ((address>=0&&address<0x8040)||address==0x9000||(address>=0xA000&&address<0xA2C0)||address==0xD000);
+                boolean magic=hex.equals("50524f4752414d42464e4f524d414c55")||hex.equals("46")||hex.equals("4d")||
+                    hex.equals("53454e4421050d010101041108050d0d01110f091209100400");
+                boolean approvedBlock=writesEnabled&&hex.equals(authorizedUV17Frames.peekFirst()); if(!block&&!magic&&!approvedBlock)throw new IOException("UV-17R: unauthorized serial frame");if(approvedBlock){memoryWriteAttempted=true;authorizedUV17Frames.removeFirst();}
+            }else {
+                boolean block=writesEnabled&&driverImage!=null&&b.length==20&&b[0]==0x58&&b[3]==16;
+                if(block){
+                    int address=((b[1]&255)<<8)|(b[2]&255);
+                    int offset=address<0x1800?address+8:(address>=0x1ec0&&address<0x2000?0x1808+address-0x1ec0:-1);
+                    if(address%16!=0||offset<0||offset+16>driverImage.length)throw new IOException("UV-5R unauthorized block address");
+                    for(int i=0;i<16;i++)if(b[i+4]!=driverImage[offset+i])throw new IOException("UV-5R write differs from reviewed image");
+                }
+                if(b.length!=1&&(b.length!=4||b[0]!=0x53)&&!block)throw new IOException("Unauthorized serial frame");
+            }
             if(b.length==4)blockStarted=true;
             // Relax only startup USB write pacing; preserve CHIRP protocol
             // timing. Reference: PocketCHIRP GPL engine, b0c751ebe313.
             if(pacedWrites>0){pacedWrites--;SystemClock.sleep(50);}
-            port.write(b,2000);tx+=b.length;
+            if(b.length==20&&b[0]==0x58)memoryWriteAttempted=true;port.write(b,2000);tx+=b.length;
             if(!blockStarted&&handshake.length()<256)handshake.append(" >").append(hex);
         }
+        public void resetInput() throws IOException {if(destroyed)throw new IOException("Transfer canceled");queue.clear();port.purgeHwBuffers(false,true);}
         public String readHex(int count,int timeout)throws IOException{
             if(destroyed)throw new IOException("Read canceled");
             if(count<1||count>8192)throw new IOException("Invalid read size");
@@ -196,15 +433,15 @@ public class EngineActivity extends Activity {
                 int received=port.read(buffer,(int)Math.min(remaining,250));for(int j=0;j<received;j++)queue.addLast(buffer[j]);
             }
             rx+=n;
-            if(blockStarted&&count==4&&firstHeader.isEmpty())firstHeader=out.toString();
+            if(blockStarted&&(count==4||(uv17&&count==68))&&firstHeader.isEmpty())firstHeader=out.substring(0,Math.min(8,out.length()));
             if(n<count)emptyReads++;
             if(!blockStarted&&handshake.length()<256)handshake.append(" <").append(n==0?"timeout":out.toString());
             return out.toString();
         }
         public void report(int current,int max,String message){if(current>0)pacedWrites=0;runOnUiThread(()->{progress.setProgress(max<=0?0:Math.min(100,current*100/max));status.setText(message+" · "+current+" / "+max);});}
     }
-    private void export(String name,String mime,int code){if(latest==null)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"UV5R-"+name);startActivityForResult(i,code);}
+    private void export(String name,String mime,int code){if(latest==null)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,(modelName.replaceAll("[^A-Za-z0-9_-]","-")+"-")+name);startActivityForResult(i,code);}
     @Override protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(result!=RESULT_OK||data==null||latest==null)return;try(InputStream in=new FileInputStream(new File(latest,code==21?"memories.csv":"original.img"));OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("Cannot open destination");byte[] b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);status.setText("File exported.");}catch(Exception e){status.setText("Export failed: "+e.getMessage());}}
-    @Override public void onBackPressed(){if(busy){Toast.makeText(this,"Wait for the read to finish.",Toast.LENGTH_SHORT).show();return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(busy){Toast.makeText(this,"Wait for the radio transfer to finish.",Toast.LENGTH_SHORT).show();return;}super.onBackPressed();}
     @Override protected void onDestroy(){destroyed=true;unregisterReceiver(receiver);executor.shutdownNow();super.onDestroy();}
 }

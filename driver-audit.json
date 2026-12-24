@@ -1,0 +1,15 @@
+{
+  "registered": 626,
+  "catalog": 618,
+  "fixturePassed": 364,
+  "readPreview": 534,
+  "moduleErrors": {
+    "idrp": "No module named 'serial'",
+    "tg_uv2p": "No module named 'serial'"
+  },
+  "fixtureErrors": {
+    "Bajeton_BJ7800.img": "Multi-bank subdevices require a separate editor",
+    "Quansheng_TG-UV2+.img": "Unsupported model Quansheng TG-UV2+",
+    "Radtel_RT-920.img": "Multi-bank subdevices require a separate editor"
+  }
+}
