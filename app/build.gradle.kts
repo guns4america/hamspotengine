@@ -11,8 +11,8 @@ android {
   applicationId = "com.guns4america.hamspotengine"
   minSdk = 26
   targetSdk = 36
-  versionCode = 16
-  versionName = "0.16"
+  versionCode = 17
+  versionName = "0.17"
   ndk { abiFilters += listOf("arm64-v8a") }
  }
  signingConfigs { if(uploadSigning.isNotEmpty()) create("upload") { storeFile = rootProject.file(uploadSigning.getProperty("storeFile")); storePassword = uploadSigning.getProperty("storePassword"); keyAlias = uploadSigning.getProperty("keyAlias"); keyPassword = uploadSigning.getProperty("keyPassword") } }
@@ -20,4 +20,4 @@ android {
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 chaquopy { defaultConfig { version = "3.15" } }
-dependencies { implementation("androidx.core:core:1.17.0"); implementation("com.github.mik3y:usb-serial-for-android:3.9.0") }
+dependencies { implementation("com.google.android.play:app-update:2.1.0"); implementation("androidx.core:core:1.17.0"); implementation("com.github.mik3y:usb-serial-for-android:3.9.0") }

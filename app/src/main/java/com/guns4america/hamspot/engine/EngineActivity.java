@@ -26,6 +26,31 @@ import java.util.Locale;
 
 @SuppressLint("MissingPermission") // Bluetooth operations are gated by runtime permission checks.
 public class EngineActivity extends Activity {
+    private com.google.android.play.core.appupdate.AppUpdateManager playUpdates;
+    private com.google.android.play.core.appupdate.AppUpdateInfo playInfo;
+    private Button playUpdateButton;
+    private boolean playChecking, playDownloaded, playAvailable, playFlow;
+    private final com.google.android.play.core.install.InstallStateUpdatedListener playListener=state->runOnUiThread(()->{
+        if(this.destroyed)return;
+        int st=state.installStatus();
+        playDownloaded=st==com.google.android.play.core.install.model.InstallStatus.DOWNLOADED;
+        playAvailable=false;
+        refreshPlayUpdate();
+    });
+    private boolean playSafe(){return !busy&&!TRANSFER_ACTIVE.get()&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked&&!destroyed;}
+    private void refreshPlayUpdate(){if(playUpdateButton!=null){playUpdateButton.setText(playDownloaded?"Install downloaded Engine update":"Engine update available - download");playUpdateButton.setVisibility((playDownloaded||playAvailable)&&playSafe()&&!playFlow?View.VISIBLE:View.GONE);}}
+    private void checkPlayUpdate(){
+        if(playUpdates==null||playChecking||playFlow)return;
+        playChecking=true;
+        playUpdates.getAppUpdateInfo().addOnSuccessListener(info->{playChecking=false;if(this.destroyed)return;playInfo=info;playDownloaded=info.installStatus()==com.google.android.play.core.install.model.InstallStatus.DOWNLOADED;playAvailable=!playDownloaded&&info.updateAvailability()==com.google.android.play.core.install.model.UpdateAvailability.UPDATE_AVAILABLE&&info.isUpdateTypeAllowed(com.google.android.play.core.install.model.AppUpdateType.FLEXIBLE);refreshPlayUpdate();}).addOnFailureListener(e->{playChecking=false;});
+    }
+    private void requestPlayUpdate(){
+        if(!playSafe()||playUpdates==null||playFlow)return;
+        if(playDownloaded){playFlow=true;refreshPlayUpdate();playUpdates.completeUpdate().addOnFailureListener(e->{playFlow=false;refreshPlayUpdate();Toast.makeText(this,"Unable to install update",Toast.LENGTH_SHORT).show();});return;}
+        if(!playAvailable||playInfo==null)return;
+        try{playFlow=playUpdates.startUpdateFlowForResult(playInfo,this,com.google.android.play.core.appupdate.AppUpdateOptions.newBuilder(com.google.android.play.core.install.model.AppUpdateType.FLEXIBLE).build(),83);refreshPlayUpdate();}catch(Exception e){playFlow=false;Toast.makeText(this,"Unable to start update",Toast.LENGTH_SHORT).show();}
+    }
+    @Override protected void onResume(){super.onResume();checkPlayUpdate();}
     private static final String ACTION="com.guns4america.hamspot.engine.USB_PERMISSION";
     private UsbManager usb;
     private UsbSerialDriver selected;
@@ -67,7 +92,28 @@ public class EngineActivity extends Activity {
     private TextView txt(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.rgb(222,238,247));return t;}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private android.graphics.drawable.GradientDrawable surface(int color,int stroke,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(0xff247b9e,0,16));states.addState(new int[]{},surface(primary?0xff36b9e9:0xff203747,primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
+    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean report=label.equals("Report radio compatibility");boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(report?0xff963c45:0xff247b9e,0,16));states.addState(new int[]{},surface(report?0xff692b36:primary?0xff36b9e9:0xff203747,report?0xffc65b68:primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,report?0xffffdce0:primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
+    private LinearLayout section(LinearLayout parent,String title){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(14),dp(14),dp(14),dp(4));card.setBackground(surface(0xff152838,0xff30495b,18));add(parent,card);
+        TextView label=txt(title,14);label.setTextColor(0xff76cbe8);label.setTypeface(null,android.graphics.Typeface.BOLD);add(card,label);return card;
+    }
+    private android.graphics.drawable.Drawable chevron(boolean up){
+        return new android.graphics.drawable.Drawable(){
+            private final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override public int getIntrinsicWidth(){return dp(24);}
+            @Override public int getIntrinsicHeight(){return dp(24);}
+            @Override public void draw(android.graphics.Canvas c){android.graphics.Rect b=getBounds();float x=b.exactCenterX(),y=b.exactCenterY(),r=dp(5);p.setColor(0xff76cbe8);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setStrokeCap(android.graphics.Paint.Cap.ROUND);p.setStrokeJoin(android.graphics.Paint.Join.ROUND);android.graphics.Path path=new android.graphics.Path();path.moveTo(x-r,y+(up?r/2:-r/2));path.lineTo(x,y+(up?-r/2:r/2));path.lineTo(x+r,y+(up?r/2:-r/2));c.drawPath(path,p);}
+            @Override public void setAlpha(int a){p.setAlpha(a);}
+            @Override public void setColorFilter(android.graphics.ColorFilter f){p.setColorFilter(f);}
+            @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+        };
+    }
+    private LinearLayout expandable(LinearLayout parent,String title,boolean open){
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(4),dp(12),dp(4));card.setBackground(surface(0xff152838,0xff30495b,12));add(parent,card);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+        TextView toggle=txt(title,14);toggle.setTextColor(0xff76cbe8);toggle.setTypeface(null,android.graphics.Typeface.BOLD);toggle.setGravity(Gravity.CENTER_VERTICAL);toggle.setMinHeight(dp(48));toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,chevron(open),null);toggle.setClickable(true);toggle.setFocusable(true);toggle.setContentDescription(title+(open?", expanded":", collapsed"));card.addView(toggle,new LinearLayout.LayoutParams(-1,-2));card.addView(content,new LinearLayout.LayoutParams(-1,-2));content.setVisibility(open?View.VISIBLE:View.GONE);
+        toggle.setOnClickListener(v->{boolean show=content.getVisibility()!=View.VISIBLE;content.setVisibility(show?View.VISIBLE:View.GONE);toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,chevron(show),null);toggle.setContentDescription(title+(show?", expanded":", collapsed"));});return content;
+    }
     private void add(LinearLayout ll,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=(int)(12*getResources().getDisplayMetrics().density);ll.addView(v,p);}
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
@@ -109,13 +155,13 @@ public class EngineActivity extends Activity {
             return insets;
         });
         scroll.addView(ll);setContentView(scroll);scroll.requestApplyInsets();
-        TextView heading=txt("HamSpot  /  Programmer",24);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setTextColor(0xff36b9e9);add(ll,heading);
-        add(ll,txt(genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP • UV-5R programming preview",16));
-        TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle);
+        TextView heading=txt("HamSpot Engine",26);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setTextColor(0xff36b9e9);add(ll,heading); TextView versionLabel=txt("RADIO PROGRAMMING  /  v"+getEngineVersion(),12);versionLabel.setTextColor(0xff9fc5d9);add(ll,versionLabel); if(getPackageName().equals("com.guns4america.hamspotengine")){playUpdateButton=button("Engine update available - download",()->requestPlayUpdate());add(ll,playUpdateButton);playUpdateButton.setVisibility(View.GONE);playUpdates=com.google.android.play.core.appupdate.AppUpdateManagerFactory.create(this);playUpdates.registerListener(playListener);}
+        add(ll,txt(genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP - UV-5R channel programming",16));
+        TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle); LinearLayout connectionCard=section(ll,"CONNECTION");
         connectionHelp=txt(genericRead?"Close other programming apps before connecting.": "Radio connection order:\n1. Remove the radio from the charging dock and turn it OFF.\n2. Connect the programming cable to the radio and your phone while the radio is OFF.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed, then read or write.\n\nIf the radio was already on when connected, turn it off and reconnect the cable before powering on. Close other programming apps and disconnect RepeaterBook USB if connected.",15);
         driverInstructions=txt("",15);
         if(genericRead){
-            TextView label=txt("Connection method",15);label.setTypeface(null,android.graphics.Typeface.BOLD);add(ll,label);
+            TextView label=txt("Connection method",15);label.setTypeface(null,android.graphics.Typeface.BOLD);add(connectionCard,label);
             transportSelector=new RadioGroup(this);transportSelector.setOrientation(LinearLayout.HORIZONTAL);
             transportSelector.setPadding(dp(8),dp(4),dp(8),dp(4));transportSelector.setBackground(surface(0xff203747,0xff38566a,12));
             usbOption=new RadioButton(this);bleOption=new RadioButton(this);
@@ -126,36 +172,36 @@ public class EngineActivity extends Activity {
                 option.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));
                 option.setMinHeight(dp(48));transportSelector.addView(option,new RadioGroup.LayoutParams(0,-2,1f));
             }
-            transportSelector.check(usbOption.getId());add(ll,transportSelector);
+            transportSelector.check(usbOption.getId());add(connectionCard,transportSelector);
         }
-        add(ll,connectionHelp);if(genericRead)add(ll,driverInstructions);
-        deviceLabel=txt("USB cable",15);deviceLabel.setTypeface(null,android.graphics.Typeface.BOLD);add(ll,deviceLabel);
-        cables=new Spinner(this);cables.setPadding(dp(12),dp(12),dp(12),dp(12));cables.setBackground(surface(0xff203747,0xff38566a,12));add(ll,cables);
-        refresh=button("Refresh USB devices",()->{if(isBle()&&bleCallback!=null){stopBleScan();showScanResults();update();}else scan();});add(ll,refresh);
-        connectionState=txt("",14);connectionState.setTextColor(0xff9fc5d9);add(ll,connectionState);connectionState.setVisibility(View.GONE);
-        standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);if(!genericRead)add(ll,standardLines);
-        relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);if(!genericRead)add(ll,relaxedTiming);else {serialHelp=txt("Serial timing, baud rate and control lines are managed by the selected CHIRP driver.",14);add(ll,serialHelp);}
-        read=button("Read radio",()->{writing=false;confirm();});add(ll,read);
+        LinearLayout instructionsCard=expandable(connectionCard,"Connection instructions",false);add(instructionsCard,connectionHelp);if(genericRead)add(instructionsCard,driverInstructions);
+        deviceLabel=txt("USB cable",15);deviceLabel.setTypeface(null,android.graphics.Typeface.BOLD);add(connectionCard,deviceLabel);
+        cables=new Spinner(this);cables.setPadding(dp(12),dp(12),dp(12),dp(12));cables.setBackground(surface(0xff203747,0xff38566a,12));add(connectionCard,cables);
+        refresh=button("Refresh USB devices",()->{if(isBle()&&bleCallback!=null){stopBleScan();showScanResults();update();}else scan();});add(connectionCard,refresh);
+        connectionState=txt("",14);connectionState.setTextColor(0xff9fc5d9);add(connectionCard,connectionState);connectionState.setVisibility(View.GONE);
+        LinearLayout advanced=expandable(connectionCard,"Advanced serial settings",false);standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);if(!genericRead)add(advanced,standardLines);
+        relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);if(!genericRead)add(advanced,relaxedTiming);else {serialHelp=txt("Serial timing, baud rate and control lines are managed by the selected CHIRP driver.",14);add(advanced,serialHelp);}
+        LinearLayout programming=section(ll,"PROGRAMMING");read=button("Read radio",()->{writing=false;confirm();});add(programming,read);
         if(Intent.ACTION_SEND.equals(getIntent().getAction())&&!invalidSelection&&(!genericRead||genericUpload)){
             add(ll,txt(incomingCsv==null?"No valid HamSpot channel list received. Return to HamSpot and try again.":genericUpload?"HamSpot project received. Only reviewed updates and explicit deletions will be uploaded.":"HamSpot channel list received. Only listed memory slots will be updated; unlisted slots are retained.",15));
             write=button("Write radio",()->new AlertDialog.Builder(this).setTitle(ft65Upload?"Program FT-65R memories?":experimentalUpload?"Experimental programming: "+modelName:genericUpload?"Program TD-H8 memories?":uv17r?"Program UV-17R memories?":"Write UV-5R channels?")
                  .setMessage(isBle()?"Experimental Bluetooth upload for the exact normal-mode TD-H8. Keep this radio powered on and nearby; do not switch apps or interrupt the transfer. A fresh backup, full change review, per-block acknowledgements and a separate readback are required. Uploads are never automatically retried.":(experimentalUpload?"Experimental: this radio is not hardware verified in HamSpot. Use at your own risk. A failed upload may corrupt radio settings. Export your backup and follow the driver instructions.\n\n":"")+"Connect while OFF, then power ON outside the charging dock. "+"A fresh backup and complete change review are required. Verification will follow the upload. For Baofeng radios you will be asked to power-cycle first."+" No write packets will be sent until approval.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Read and review",(d,w)->{writing=true;begin();}).show());
-            add(ll,write);
+            add(programming,write);
         }
         acknowledgeBle=button("Acknowledge Bluetooth mismatch",()->new AlertDialog.Builder(this).setTitle("Resolve Bluetooth verification mismatch?")
             .setMessage("The last readback does not match the reviewed image. Inspect the radio and saved backups before continuing. Acknowledging is not verification; it only allows a new reviewed upload with a fresh backup.")
             .setNegativeButton("Cancel",null).setPositiveButton("I inspected the radio", (d,w)->acknowledgeBleMismatch()).show());
-        add(ll,acknowledgeBle);acknowledgeBle.setVisibility(View.GONE);
-        retry=button("Retry read",()->{scan();if(!isBle()&&!choices.isEmpty()){writing=false;confirm();}});add(ll,retry);retry.setVisibility(View.GONE);
-        conflictSettings=button("Open RepeaterBook app settings",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:com.zbm2.repeaterbook")));}catch(Exception e){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}});add(ll,conflictSettings);conflictSettings.setVisibility(View.GONE);
-        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));add(ll,progress);
-        status=txt("Loading the official CHIRP driver…",16);status.setPadding(dp(16),dp(14),dp(16),dp(14));status.setBackground(surface(0xff203747,0xff38566a,16));add(ll,status);
-        backup=txt("Original radio images are retained on this device. Export them for safekeeping.",15);add(ll,backup);
-        if(returningCsv){returnCsv=button("Use latest read in HamSpot",()->returnLatestCsv());add(ll,returnCsv);}
-        exportCsv=button("Export memories (CHIRP CSV)",()->export("memories.csv","text/csv",21));add(ll,exportCsv);
-        exportImage=button("Export original radio image",()->export("original.img","application/octet-stream",22));add(ll,exportImage);
-        add(ll,button("Report radio compatibility",()->{
+        add(programming,acknowledgeBle);acknowledgeBle.setVisibility(View.GONE);
+        retry=button("Retry read",()->{scan();if(!isBle()&&!choices.isEmpty()){writing=false;confirm();}});add(programming,retry);retry.setVisibility(View.GONE);
+        conflictSettings=button("Open RepeaterBook app settings",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:com.zbm2.repeaterbook")));}catch(Exception e){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}});add(programming,conflictSettings);conflictSettings.setVisibility(View.GONE);
+        progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));add(programming,progress);
+        status=txt("Loading the official CHIRP driver...",16);status.setPadding(dp(16),dp(14),dp(16),dp(14));status.setBackground(surface(0xff203747,0xff38566a,16));add(programming,status);
+        LinearLayout backups=section(ll,"BACKUPS & EXPORT");backup=txt("Original radio images are retained on this device. Export them for safekeeping.",15);add(backups,backup);
+        if(returningCsv){returnCsv=button("Use latest read in HamSpot",()->returnLatestCsv());add(backups,returnCsv);}
+        exportCsv=button("Export memories (CHIRP CSV)",()->export("memories.csv","text/csv",21));add(backups,exportCsv);
+        exportImage=button("Export original radio image",()->export("original.img","application/octet-stream",22));add(backups,exportImage);
+        LinearLayout support=section(ll,"SUPPORT");add(support,button("Report radio compatibility",()->{
             String message="HamSpot Programming Engine compatibility report\nRadio: "+vendorName+" "+modelName+"\nCHIRP driver: "+(driverId==null?"Dedicated":driverId)+"\nEngine: "+getEngineVersion()+" / CHIRP 8e8626a6fe53\nTransport: "+(activeBle?"Bluetooth LE":"USB")+"\nAndroid: "+Build.VERSION.RELEASE+"\nOutcome: "+compatibilityOutcome+"\nDescribe the issue and connection: ";
             Intent report=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"HamSpot radio compatibility").putExtra(Intent.EXTRA_TEXT,message);
             startActivity(Intent.createChooser(report,"Share compatibility report"));
@@ -262,7 +308,7 @@ public class EngineActivity extends Activity {
         choices.clear();choices.addAll(UsbSerialProber.getDefaultProber().findAllDrivers(usb));
         ArrayList<String> names=new ArrayList<>();
         for(UsbSerialDriver d:choices){UsbDevice device=d.getDevice();names.add((device.getProductName()==null?"USB serial cable":device.getProductName())+String.format(Locale.US," (%04X:%04X)",device.getVendorId(),device.getProductId()));}
-        if(names.isEmpty())names.add("No USB cable detected - connect with radio OFF, then power ON");
+        if(names.isEmpty())names.add("No USB cable detected");
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);cables.setAdapter(adapter);update();
     }
     private String getEngineVersion(){
@@ -305,7 +351,7 @@ public class EngineActivity extends Activity {
                 @Override public void onScanFailed(int code){runOnUiThread(()->{if(bleCallback!=this)return;stopBleScan();connectionState.setText("Bluetooth scan failed: "+code+". Try again.");update();});}
             };
             final ScanCallback current=bleCallback;
-            connectionState.setText("Scanning nearby BLE devices…");refresh.setText("Stop scan");
+            connectionState.setText("Scanning nearby BLE devices... ");refresh.setText("Stop scan");
             bleScanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),current);
             scanHandler.postDelayed(()->{
                 if(bleCallback!=current)return;
@@ -331,8 +377,8 @@ public class EngineActivity extends Activity {
                 }
                 if((name==null||name.isEmpty())&&!uart)return;
                 String address=device.getAddress();String suffix=address.substring(Math.max(0,address.length()-5));
-                bleChoices.add(device);bleNames.add((name==null||name.isEmpty()?"BLE UART":name)+(uart?" · UART":"")+" ("+suffix+")");
-                connectionState.setText("Scanning… "+bleChoices.size()+" found. Select your radio or stop the scan.");
+                bleChoices.add(device);bleNames.add((name==null||name.isEmpty()?"BLE UART":name)+(uart?" - UART":"")+" ("+suffix+")");
+                connectionState.setText("Scanning... "+bleChoices.size()+" found. Select your radio or stop the scan.");
                 update();
             }catch(SecurityException ignored){}
         });
@@ -344,7 +390,7 @@ public class EngineActivity extends Activity {
             else {connectionState.setText("Bluetooth permission denied. Allow Nearby devices (or location on older Android), then scan again.");update();}
         }
     }
-    private void update(){boolean ble=isBle();boolean available=ble?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0:!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!ble||bleUploadAllowed())&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText(ble&&!bleUploadAllowed()?"Write radio (USB required)":"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
+    private void update(){refreshPlayUpdate();boolean ble=isBle();boolean available=ble?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0:!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!ble||bleUploadAllowed())&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText(ble&&!bleUploadAllowed()?"Write radio (USB required)":"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
     private void confirm(){final boolean confirmUsb=!isBle()&&blePendingFolder!=null;new AlertDialog.Builder(this).setTitle(confirmUsb?"Verify the same TD-H8 over USB?":"Read "+modelName+"?").setMessage(confirmUsb?"Confirm this is the same physical radio as the pending Bluetooth upload. Follow the USB connection instructions. This is a fresh read-only verification; no memory writes will be sent.":isBle()?"Selected device: "+cables.getSelectedItem()+"\n\nKeep your radio nearby and powered on in Bluetooth programming mode. This is an experimental read-only connection; no upload will be requested.":genericRead?"Follow the CHIRP driver instructions:\n"+driverReadInstructions+"\n\nRead operation only; keep the cable connected until done.":"Make sure the radio was connected while OFF, then powered ON, outside its charging dock. Read operation only; no upload will be requested. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->{usbBleVerificationConfirmed=confirmUsb;begin();}).show();}
     private void begin(){
         if(busy)return;
@@ -359,12 +405,12 @@ public class EngineActivity extends Activity {
         }
         retry.setVisibility(View.GONE);conflictSettings.setVisibility(View.GONE);busy=true;progress.setProgress(0);update();
         if(activeBle||usb.hasPermission(selected.getDevice()))runRead();
-        else {status.setText("Waiting for USB permission…");try{usb.requestPermission(selected.getDevice(),PendingIntent.getBroadcast(this,0,new Intent(ACTION).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}catch(Exception e){finishRead(e.toString(),false);}}
+        else {status.setText("Waiting for USB permission... ");try{usb.requestPermission(selected.getDevice(),PendingIntent.getBroadcast(this,0,new Intent(ACTION).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}catch(Exception e){finishRead(e.toString(),false);}}
     }
     private void runRead(){
         final boolean useBle=activeBle;final boolean confirmUsbBle=usbBleVerificationConfirmed;usbBleVerificationConfirmed=false;
         final boolean exactBle=exactTDH8();final File exactRoot=exactBle?backupDirectory():null;
-        status.setText(useBle?"Connecting to Bluetooth UART…":genericRead?"Connecting using CHIRP driver ("+driverBaud+" baud)...":uv17r?"Connecting at 115,200 baud...":"Connecting at 9,600 baud...");
+        status.setText(useBle?"Connecting to Bluetooth UART... ":genericRead?"Connecting using CHIRP driver ("+driverBaud+" baud)...":uv17r?"Connecting at 115,200 baud...":"Connecting at 9,600 baud...");
         final UsbSerialDriver driver=selected;final BluetoothDevice bluetoothDevice=selectedBle;
         final boolean assertLines=standardLines.isChecked();
         final boolean pace=relaxedTiming.isChecked(); final boolean upload=writing; final String project=incomingCsv; final String deletes=genericUpload||!genericRead?getIntent().getStringExtra("delete_slots"):null;
@@ -424,7 +470,7 @@ public class EngineActivity extends Activity {
             }
             final File result=folder;final int n=count;final String error=failure;final String identified=detectedLabel;final boolean wrote=memoryWriteAttempted;final String followup=followupState;final org.json.JSONObject before=recoveryBefore,after=recoveryAfter;
             runOnUiThread(()->{
-                if(destroyed)return;
+                if(this.destroyed)return;
                 if(result!=null&&new File(result,"original.img").isFile()&&(!genericRead||error==null||(genericUpload&&upload))&&pendingUpload==null)latest=result;
                 if(exactBle)applyBlePending(after);
                 compatibilityOutcome=(useBle?"Bluetooth LE ":"USB ")+(upload?"Write":"Read")+(error==null?" completed":" failed");
@@ -458,7 +504,7 @@ public class EngineActivity extends Activity {
     }
     private String verifyAfterBluetoothUpload(File writeFolder,BluetoothDevice device,String key)throws Exception{
         if(destroyed)throw new IOException("Verification canceled");
-        runOnUiThread(()->{if(!destroyed){status.setText("Upload finished. Reconnecting for fresh read-only verification…");progress.setProgress(0);}});
+        runOnUiThread(()->{if(!destroyed){status.setText("Upload finished. Reconnecting for fresh read-only verification... ");progress.setProgress(0);}});
         Thread.sleep(1800);
         if(destroyed)throw new IOException("Verification canceled");
         File fresh=new File(writeFolder,"readback_ble");
@@ -663,11 +709,11 @@ public class EngineActivity extends Activity {
             if(!blockStarted&&handshake.length()<256)handshake.append(" <").append(n==0?"timeout":out.toString());
             return out.toString();
         }
-        public void report(int current,int max,String message){if(current>0)pacedWrites=0;runOnUiThread(()->{progress.setProgress(max<=0?0:Math.min(100,current*100/max));status.setText(message+" · "+current+" / "+max);});}
+        public void report(int current,int max,String message){if(current>0)pacedWrites=0;runOnUiThread(()->{progress.setProgress(max<=0?0:Math.min(100,current*100/max));status.setText(message+" - "+current+" / "+max);});}
     }
     private void export(String name,String mime,int code){if(latest==null)return;Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,(modelName.replaceAll("[^A-Za-z0-9_-]","-")+"-")+name);startActivityForResult(i,code);}
-    @Override protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(result!=RESULT_OK||data==null||latest==null)return;try(InputStream in=new FileInputStream(new File(latest,code==21?"memories.csv":"original.img"));OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("Cannot open destination");byte[] b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);status.setText("File exported.");}catch(Exception e){status.setText("Export failed: "+e.getMessage());}}
+    @Override protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(code==83){playFlow=false;playAvailable=false;refreshPlayUpdate();if(result==RESULT_OK)checkPlayUpdate();return;}if(result!=RESULT_OK||data==null||latest==null)return;try(InputStream in=new FileInputStream(new File(latest,code==21?"memories.csv":"original.img"));OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("Cannot open destination");byte[] b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);status.setText("File exported.");}catch(Exception e){status.setText("Export failed: "+e.getMessage());}}
     @Override public void onBackPressed(){if(busy){Toast.makeText(this,"Wait for the radio transfer to finish.",Toast.LENGTH_SHORT).show();return;}super.onBackPressed();}
     @Override protected void onStop(){super.onStop();if(bleCallback!=null){stopBleScan();if(!busy&&isBle())connectionState.setText("Bluetooth scan paused. Scan again when ready.");}}
-    @Override protected void onDestroy(){destroyed=true;stopBleScan();unregisterReceiver(receiver);executor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;if(playUpdates!=null)playUpdates.unregisterListener(playListener);stopBleScan();unregisterReceiver(receiver);executor.shutdownNow();super.onDestroy();}
 }
