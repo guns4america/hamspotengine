@@ -73,6 +73,29 @@ class TDH8Tests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 with self.assertRaises(Exception):universal.read_radio(self.bridge(corruption=corrupt),folder,ROOT,"TIDRADIO","TD-H8")
                 self.assertFalse(Path(folder,"original.img").exists())
+    def test_ble_serial_pipe_real_read_without_modem_pins(self):
+        class BleFixture(TDTransport):
+            def hasHardwareControlLines(self): return False
+            def transportName(self): return "HamSpot Bluetooth LE"
+            def setDtr(self, value):
+                if value: raise ValueError("No DTR pin")
+            def setRts(self, value):
+                if value: raise ValueError("No RTS pin")
+        original = self.bridge(tdh8.TDH8)
+        b = BleFixture(tdh8.TDH8, Path("upstream/tests/images")/(ROOT+".img"))
+        pipe = universal.SerialPipe(b,tdh8.TDH8)
+        self.assertEqual(pipe.name, "HamSpot Bluetooth LE")
+        self.assertFalse(pipe.dtr)
+        self.assertFalse(pipe.rts)
+        with self.assertRaisesRegex(ValueError, "No DTR"):
+            pipe.dtr = True
+        with self.assertRaisesRegex(ValueError, "No RTS"):
+            pipe.rts = True
+        with tempfile.TemporaryDirectory() as folder:
+            count = universal.read_radio(b,folder,ROOT,"TIDRADIO","TD-H8")
+            self.assertEqual(count,len(list(universal.memory_rows(original.radio))))
+            self.assertEqual(tdh8.TDH8(str(Path(folder,"original.img"))).get_mmap().get_packed(),original.raw)
+            self.assertTrue(all(f[0]!=0x57 for f in b.sent))
     def test_memory_write_frame_blocked(self):
         b=self.bridge()
         p=universal.SerialPipe(b,tdh8.TDH8)

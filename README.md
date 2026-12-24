@@ -65,3 +65,55 @@ The user can share a compatibility report with model, driver, engine version,
 Android version and coarse operation outcome. No radio image, memory list or
 raw USB data is shared by default. There is no automatic telemetry or central
 report server in this version.
+
+
+## Bluetooth LE transport preview
+
+The Java SerialTransport boundary separates USB and BLE UART byte streams from the
+existing driver-controlled CHIRP frame validation and review gates. The generic
+programmer has an explicit USB / Bluetooth selector. Bluetooth requires user
+permission, a manual device selection and an explicitly recognized UART GATT
+profile (FF00/FF01/FF02, Nordic UART or HM-10). These profiles are transport
+candidates, not a claim of compatibility with any radio generation or adapter.
+Serial settings remain fixed over BLE; hardware flow-control changes are not
+supported. An unsupported profile or parameter change fails without falling
+back to another device. BLE uploads are disabled independently at the UI and
+operation/approval boundaries. USB retains its existing read/write workflow.
+
+Tests: run the Python suite as above. The standalone BLE FIFO tests can be run
+with javac -d build/ble-jvm-tests app/src/main/java/com/guns4america/hamspot/engine/BleRxBuffer.java BleRxBufferTest.java
+then java -cp build/ble-jvm-tests com.guns4america.hamspot.engine.BleRxBufferTest.
+The TD-H8 BLE fixture exercises the real CHIRP download through a serial adapter
+without modem-control pins. Physical BLE service, handshake and image verification
+must be checked on the user's radio before implementing any Bluetooth upload.
+
+Physical validation (2026-12-24): Pixel 11 Pro XL, stock normal-mode
+TIDRADIO TD-H8, built-in BLE UART. Successfully detected the exact driver,
+downloaded 24 memories, saved the original image, and disconnected. Both the
+complete saved image and exported CSV hashes matched the latest prior USB
+post-write readback. Bluetooth writes remain disabled pending implementation
+and separate physical upload/readback validation. This validates this tested
+radio, not all TD-H8 generations or external adapters.
+
+
+## TD-H8 Bluetooth upload preview
+
+The preceding read-only stage has been extended for the exact normal-mode
+TD-H8 driver only. Other radio write paths remain USB-only. BLE must negotiate
+an ATT payload of at least 37 bytes before the fresh backup; no reviewed
+memory frame is split or sent on an unsupported connection. The exact radio
+identity, approved clone bytes, ordered block addresses, checksum and each
+radio acknowledgement remain enforced by the existing TD-H8 path.
+
+An on-device recovery journal records the approved image, intended change
+count and a hash of the selected BLE address before sending memory packets.
+The application releases the upload connection and makes one fresh read-only
+reconnection attempt (including after an ambiguous disconnect). The entire
+raw clone image must match. If reconnection fails, pending verification is
+retained across activity/process restarts and blocks another upload. A later
+read of the same Bluetooth device or an explicitly confirmed same-radio USB
+read can resolve it. A mismatch requires a separate acknowledgement after
+inspection; no upload is retried automatically. All original and reviewed
+images are retained. 76 Python regression tests pass, including interrupted
+upload, cancelled approval, wrong-device verification, mismatch recovery and
+lost exit-response cases. Physical Bluetooth upload validation is still pending.

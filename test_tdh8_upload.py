@@ -2,7 +2,7 @@
 import unittest,tempfile,csv,io,json
 from pathlib import Path
 from chirp.drivers import tdh8
-from chirp import chirp_common
+from chirp import chirp_common, errors
 from test_tdh8 import TDTransport,ROOT
 import universal,tdh8_upload
 
@@ -96,3 +96,98 @@ class UploadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"Conflicting"):
                 tdh8_upload.write_radio(b,folder,project(b),ROOT,"TIDRADIO","TD-H8",n)
             self.assertEqual(b.blocks,0)
+
+
+class BleUploadTransport(UploadTransport):
+    def requiresSeparateVerification(self):return True
+    def verificationDeviceKey(self):return "a"*64
+    def hasAttemptedMemoryWrite(self):return self.blocks>0
+
+class BleUploadTests(unittest.TestCase):
+    def upload(self,b,folder):
+        return tdh8_upload.write_radio(b,str(folder),project(b),ROOT,"TIDRADIO","TD-H8")
+    def fresh_read(self,b,folder,raw=None):
+        reader=TDTransport(tdh8.TDH8,Path("upstream/tests/images")/(ROOT+".img"))
+        reader.raw=b.raw if raw is None else raw
+        universal.read_radio(reader,str(folder),ROOT,"TIDRADIO","TD-H8",True)
+        self.assertFalse(any(packet.startswith(b"W") for packet in reader.sent))
+    def test_acknowledged_wireless_write_waits_for_fresh_connection(self):
+        import write_verification as verify
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir();fresh=root/"002";fresh.mkdir()
+            b=BleUploadTransport()
+            self.assertEqual(self.upload(b,write),1)
+            self.assertEqual(b.blocks,248)
+            self.assertFalse(b.enabled)
+            self.assertFalse((write/"readback").exists())
+            self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"pending")
+            self.assertEqual(json.loads((write/"verification.json").read_text())["state"],"pending")
+            self.fresh_read(b,fresh)
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"b"*64,False),"different_device")
+            self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"pending")
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"a"*64,False),"verified")
+            self.assertEqual(verify.pending_ble_info(root),"{}")
+            self.assertEqual(json.loads((write/"verification.json").read_text())["differentBytes"],0)
+    def test_cancellation_never_creates_pending_journal(self):
+        import write_verification as verify
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir()
+            b=BleUploadTransport(False)
+            self.assertEqual(self.upload(b,write),-1)
+            self.assertEqual(b.blocks,0)
+            self.assertEqual(verify.pending_ble_info(root),"{}")
+    def test_no_memory_sent_releases_recovery_guard(self):
+        import write_verification as verify
+        class BeforeWriteFailure(BleUploadTransport):
+            def enableDriverUpload(self,raw):raise IOError("No write packets attempted")
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir()
+            b=BeforeWriteFailure()
+            with self.assertRaisesRegex(IOError,"No write"):
+                self.upload(b,write)
+            self.assertEqual(b.blocks,0)
+            self.assertEqual(verify.pending_ble_info(root),"{}")
+    def test_partial_dropout_remains_pending_blocks_retry_and_can_resolve_mismatch(self):
+        import write_verification as verify
+        class Drop(BleUploadTransport):
+            def writeDriverHex(self,hexdata,timeout):
+                super().writeDriverHex(hexdata,timeout)
+                if self.blocks==1:raise IOError("Bluetooth dropped")
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir();fresh=root/"002";fresh.mkdir()
+            b=Drop()
+            with self.assertRaisesRegex(errors.RadioError,"Bluetooth dropped"): self.upload(b,write)
+            self.assertEqual(b.blocks,1)
+            self.assertFalse(b.enabled)
+            self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"in_progress")
+            another=root/"003";another.mkdir()
+            nextb=BleUploadTransport()
+            with self.assertRaisesRegex(ValueError,"Resolve the previous"):
+                self.upload(nextb,another)
+            self.assertEqual(nextb.blocks,0)
+            self.fresh_read(b,fresh)
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"",False),"different_device")
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"a"*64,False),"mismatch")
+            self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"mismatch")
+            self.assertTrue(verify.acknowledge_ble_mismatch(root))
+            self.assertEqual(verify.pending_ble_info(root),"{}")
+            self.assertTrue((write/"original.img").is_file())
+            self.assertTrue((write/"upload.img").is_file())
+            self.assertEqual(json.loads((write/"verification.json").read_text())["state"],"mismatch")
+    def test_lost_exit_response_can_be_verified_by_explicit_same_radio_usb_read(self):
+        import write_verification as verify
+        class ExitDrop(BleUploadTransport):
+            def writeDriverHex(self,hexdata,timeout):
+                super().writeDriverHex(hexdata,timeout)
+                if hexdata=="45":raise IOError("Disconnected while exiting")
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir();fresh=root/"002";fresh.mkdir()
+            b=ExitDrop()
+            with self.assertRaisesRegex(errors.RadioError,"refused to exit programming mode"):self.upload(b,write)
+            self.assertEqual(b.blocks,248)
+            self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"in_progress")
+            self.fresh_read(b,fresh)
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"",False),"different_device")
+            self.assertEqual(verify.verify_ble_pending(root,fresh,"",True),"verified")
+            self.assertEqual(verify.pending_ble_info(root),"{}")
+            self.assertFalse(json.loads((write/"verification.json").read_text())["acknowledged"])

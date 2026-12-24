@@ -47,3 +47,100 @@ def compare_pending(model,read_folder):
     if report["state"] in ("verified","channels_verified"):
         save_report(followup,report)
     return report["state"]
+
+
+# Durable TD-H8 BLE recovery journal. This is deliberately separate from the
+# existing USB pending-upload protocol: only a fresh clone of the same BLE
+# address (or an explicitly confirmed same radio over USB) may verify it.
+_BLE_MARKER="ble_upload.json"
+_BLE_PENDING={"in_progress","pending","mismatch"}
+_BLE_STATES=_BLE_PENDING|{"verified","not_started","acknowledged_mismatch"}
+_TDH8_ID=("TIDRADIO_TD-H8","TIDRADIO","TD-H8")
+
+def _exact_tdh8(folder):
+    identity=json.loads((Path(folder)/"identity.json").read_text(encoding="utf8"))
+    return tuple(identity.get(k) for k in ("id","vendor","model"))==_TDH8_ID
+
+def _read_ble_marker(folder):
+    import re
+    folder=Path(folder)
+    marker=folder/_BLE_MARKER
+    if marker.stat().st_size>16384:
+        raise ValueError("Invalid Bluetooth recovery journal")
+    data=json.loads(marker.read_text(encoding="utf8"))
+    if (data.get("state") not in _BLE_STATES or
+        not re.fullmatch(r"[0-9a-f]{64}",str(data.get("deviceKey",""))) or
+        type(data.get("changed")) is not int or not 1<=data["changed"]<=199 or
+        type(data.get("acknowledged")) is not bool or
+        not (folder/"upload.img").is_file() or
+        not (folder/"original.img").is_file()):
+        raise ValueError("Invalid Bluetooth recovery journal")
+    return data
+
+def begin_ble_upload(folder,device_key,changed):
+    import re
+    folder=Path(folder)
+    if (not _exact_tdh8(folder) or not re.fullmatch(r"[0-9a-f]{64}",device_key) or
+        type(changed) is not int or not 1<=changed<=199 or
+        not (folder/"upload.img").is_file() or (folder/_BLE_MARKER).exists()):
+        raise ValueError("Cannot create Bluetooth recovery journal")
+    if _pending_ble(folder.parent) is not None:
+        raise ValueError("Resolve the previous Bluetooth upload before writing again")
+    save_report(folder/_BLE_MARKER,{"state":"in_progress","deviceKey":device_key,
+                                   "changed":changed,"acknowledged":False})
+
+def mark_ble_not_started(folder):
+    folder=Path(folder)
+    data=_read_ble_marker(folder)
+    data["state"]="not_started"
+    save_report(folder/_BLE_MARKER,data)
+
+def mark_ble_acknowledged(folder):
+    folder=Path(folder)
+    data=_read_ble_marker(folder)
+    data.update(state="pending",acknowledged=True)
+    save_report(folder/_BLE_MARKER,data)
+    save_report(folder/"verification.json",{"state":"pending","transport":"ble"})
+
+def _pending_ble(root):
+    root=Path(root)
+    if not root.is_dir(): return None
+    for folder in sorted(root.iterdir(),key=lambda p:p.name,reverse=True):
+        if not folder.is_dir() or not (folder/_BLE_MARKER).is_file(): continue
+        data=_read_ble_marker(folder)
+        if data["state"] in _BLE_PENDING:
+            return folder,data
+    return None
+
+def pending_ble_info(root):
+    found=_pending_ble(root)
+    if found is None:return "{}"
+    folder,data=found
+    return json.dumps(dict(data,folder=folder.name))
+
+def verify_ble_pending(root,read_folder,device_key="",usb_confirmed=False):
+    found=_pending_ble(root)
+    if found is None:return ""
+    folder,data=found
+    current=Path(read_folder)
+    if not usb_confirmed and device_key!=data["deviceKey"]:return "different_device"
+    if not _exact_tdh8(current):return "different_model"
+    report=compare_images("TD-H8",_raw(folder/"upload.img"),_raw(current/"original.img"))
+    report.update(transport="ble",upload=folder.name,read=current.name,
+                  acknowledged=data["acknowledged"])
+    save_report(current/"followup_verification.json",report)
+    save_report(folder/"verification.json",report)
+    data["state"]=report["state"]
+    data["readback"]=str(current.relative_to(Path(root))) if current.is_relative_to(Path(root)) else current.name
+    save_report(folder/_BLE_MARKER,data)
+    return report["state"]
+
+def acknowledge_ble_mismatch(root):
+    found=_pending_ble(root)
+    if found is None:return False
+    folder,data=found
+    if data["state"]!="mismatch":return False
+    # Keep the original, reviewed and readback images and the mismatch report.
+    data["state"]="acknowledged_mismatch"
+    save_report(folder/_BLE_MARKER,data)
+    return True

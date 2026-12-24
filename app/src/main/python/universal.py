@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Driver-neutral CHIRP clone reader for the Android USB serial transport."""
+"""Driver-neutral CHIRP clone reader for Android serial transports."""
 import builtins
 import csv
 import importlib
@@ -17,7 +17,7 @@ def catalog():
 def selected_entry(driver_id, vendor, model):
     matches = [e for e in catalog() if e["id"] == driver_id and e["vendor"] == vendor and e["model"] == model and e["readPreview"]]
     if len(matches) != 1:
-        raise ValueError("This exact CHIRP driver is not enabled for USB read preview")
+        raise ValueError("This exact CHIRP driver is not enabled for read preview")
     return matches[0]
 
 def driver_for(entry):
@@ -53,7 +53,7 @@ class SerialPipe:
         self._upload = upload
         self.timeout = 0.5
         self.write_timeout = 2
-        self.port = self.name = "HamSpot USB"
+        self.port = self.name = (str(bridge.transportName()) if hasattr(bridge, "transportName") else "HamSpot USB")
         self.is_open = True
         self._baudrate = cls.BAUD_RATE
         self._bytesize = 8
@@ -71,8 +71,12 @@ class SerialPipe:
         self._ft65_read_only = cls.__module__=="chirp.drivers.ft4" and cls.MODEL in ("FT-65R","FT-65E")
         self._ft65_size = cls._memsize if self._ft65_read_only else 0
         self._uv17_header_check = cls.__module__ == "chirp.drivers.baofeng_uv17Pro" and cls.__name__ == "UV17Pro"
-        self.dtr = cls.WANTS_DTR
-        self.rts = cls.WANTS_RTS
+        # CHIRP's default initial assertions apply to physical serial cables.
+        # Native BLE UART has no modem control pins. Explicit later requests
+        # for asserted lines still fail in the transport (not silently ignored).
+        if not hasattr(bridge, "hasHardwareControlLines") or bridge.hasHardwareControlLines():
+            self.dtr = cls.WANTS_DTR
+            self.rts = cls.WANTS_RTS
     def _configure(self):
         self.bridge.configureSerial(int(self._baudrate), int(self._bytesize), float(self._stopbits), str(self._parity))
     def _parameter(attr):
@@ -146,7 +150,7 @@ class SerialPipe:
         if self._tdh8_allowed_magic is not None and not self._upload:
             read_frame=len(data)==4 and data[0]==0x52 and data[3]==0x20 and int.from_bytes(data[1:3],"big")%32==0 and int.from_bytes(data[1:3],"big")<0x2000
             if data not in self._tdh8_allowed_magic and not read_frame:
-                raise ValueError("TD-H8 USB preview permits identification and read frames only")
+                raise ValueError("TD-H8 preview permits identification and read frames only")
             self._pending_tdh8_read=data if read_frame else None
         send=self.bridge.writeExperimentalHex if self._upload else self.bridge.writeDriverHex
         send(data.hex(),max(1,int((self.write_timeout or 2)*1000)))

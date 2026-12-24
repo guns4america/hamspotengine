@@ -5,6 +5,7 @@ import pathlib
 import time
 import prepare
 import universal
+import write_verification
 
 ROOT="TIDRADIO_TD-H8"
 class ApprovedPipe(universal.SerialPipe):
@@ -89,15 +90,26 @@ def write_radio(bridge,folder,project,driver_id,vendor,model,deletion_text=""):
         lines.append("Memory %d%s: "%(c["memory"]," (DELETE)" if c["after"] is None else " (ADD)" if c["before"] is None else "")+"; ".join("%s %s -> %s"%(k,*v) for k,v in c["fields"].items()))
     if not bridge.confirmWrite("\n".join(lines)):
         return -1
-    bridge.enableDriverUpload(raw.hex())
+    separate=hasattr(bridge,"requiresSeparateVerification") and bridge.requiresSeparateVerification()
+    if separate:
+        # Save the durable recovery marker before any memory packet can be sent.
+        write_verification.begin_ble_upload(folder,str(bridge.verificationDeviceKey()),report["changed"])
     try:
+        bridge.enableDriverUpload(raw.hex())
         pipe=ApprovedPipe(bridge,cls,raw)
         verified.pipe=pipe
         verified.status_fn=lambda s:bridge.report(int(s.cur),int(s.max),str(s.msg))
         verified.sync_out()
         if not pipe.ended: raise ValueError("Driver did not complete upload")
+    except BaseException:
+        if separate and not bridge.hasAttemptedMemoryWrite():
+            write_verification.mark_ble_not_started(folder)
+        raise
     finally:
         bridge.disableWrites()
+    if separate:
+        write_verification.mark_ble_acknowledged(folder)
+        return report["changed"]
     state="pending"
     try:
         bridge.report(0,0,"Upload acknowledged; verifying fresh readback")
