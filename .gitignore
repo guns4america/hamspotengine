@@ -10,3 +10,5 @@ local.properties
 upstream/
 pocketchirp-reference/
 .idea/
+
+/release-signing.properties

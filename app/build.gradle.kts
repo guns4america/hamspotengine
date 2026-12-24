@@ -1,7 +1,9 @@
+import java.util.Properties
 plugins {
  id("com.android.application")
  id("com.chaquo.python")
 }
+val uploadSigning = Properties().apply { rootProject.file("release-signing.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) } }
 android {
  namespace = "com.guns4america.hamspot.engine"
  compileSdk = 37
@@ -13,7 +15,8 @@ android {
   versionName = "0.16"
   ndk { abiFilters += listOf("arm64-v8a") }
  }
- buildTypes { debug { applicationIdSuffix = ".preview"; versionNameSuffix = "-preview" } }
+ signingConfigs { if(uploadSigning.isNotEmpty()) create("upload") { storeFile = rootProject.file(uploadSigning.getProperty("storeFile")); storePassword = uploadSigning.getProperty("storePassword"); keyAlias = uploadSigning.getProperty("keyAlias"); keyPassword = uploadSigning.getProperty("keyPassword") } }
+ buildTypes { release { if(uploadSigning.isNotEmpty()) signingConfig = signingConfigs.getByName("upload") }; debug { applicationIdSuffix = ".preview"; versionNameSuffix = "-preview" } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 chaquopy { defaultConfig { version = "3.15" } }
