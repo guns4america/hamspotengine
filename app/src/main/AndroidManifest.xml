@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+ <application android:icon="@mipmap/engine_launcher" android:label="HamSpot Engine" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+  <provider android:name="androidx.core.content.FileProvider" android:authorities="com.guns4america.hamspot.engine.csv" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/csv_paths"/></provider>
+  <activity android:name=".EngineActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/></intent-filter>
+   <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_device_filter"/>
+  </activity>
+ </application>
+</manifest>

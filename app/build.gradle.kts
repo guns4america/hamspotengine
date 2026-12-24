@@ -1,0 +1,19 @@
+plugins {
+ id("com.android.application")
+ id("com.chaquo.python")
+}
+android {
+ namespace = "com.guns4america.hamspot.engine"
+ compileSdk = 37
+ defaultConfig {
+  applicationId = "com.guns4america.hamspot.engine"
+  minSdk = 26
+  targetSdk = 36
+  versionCode = 2
+  versionName = "0.2-preview"
+  ndk { abiFilters += listOf("arm64-v8a") }
+ }
+ compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+}
+chaquopy { defaultConfig { version = "3.15" } }
+dependencies { implementation("androidx.core:core:1.17.0"); implementation("com.github.mik3y:usb-serial-for-android:3.9.0") }

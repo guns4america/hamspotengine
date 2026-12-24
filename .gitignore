@@ -1,0 +1,12 @@
+.gradle/
+**/build/
+local.properties
+*.log
+**/__pycache__/
+*.pyc
+*.jks
+*.keystore
+*signing*.properties
+upstream/
+pocketchirp-reference/
+.idea/
