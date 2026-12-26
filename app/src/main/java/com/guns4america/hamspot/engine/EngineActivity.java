@@ -56,7 +56,38 @@ public class EngineActivity extends Activity {
     private UsbSerialDriver selected;
     private Spinner cables;
     private RadioGroup transportSelector;
-    private RadioButton usbOption, bleOption;
+    private RadioButton usbOption, bleOption, classicOption;
+    private Button pairClassic, forgetConnection;
+    private TextView savedConnection;
+    private LinearLayout diagnosticsPanel;
+    private TextView adapterDiagnostics, attemptDiagnostics;
+    private Button copyDiagnostics;
+    private final Map<BluetoothDevice,String> adapterEvidence=new HashMap<>();
+    private String lastWirelessReport="";
+    private int expectedBaud(){return genericRead?driverBaud:uv17r?115200:9600;}
+    private String selectedAdapterEvidence(){
+        int i=cables.getSelectedItemPosition();
+        if(i<=0||i>bleChoices.size())return "No adapter selected";
+        return adapterEvidence.getOrDefault(bleChoices.get(i-1),"Profile not advertised; connection needed");
+    }
+    private String currentAdapterDiagnostics(){
+        return (isClassic()?"Bluetooth Classic (SPP)":"Bluetooth LE")+"\n"+selectedAdapterEvidence()
+            +"\nDriver expects "+expectedBaud()+" baud, 8N1 (adapter-side configuration is not measured).";
+    }
+    private void updateDiagnostics(){
+        if(diagnosticsPanel==null)return;
+        diagnosticsPanel.setVisibility(isWireless()||!lastWirelessReport.isEmpty()?View.VISIBLE:View.GONE);
+        adapterDiagnostics.setVisibility(lastWirelessReport.isEmpty()?View.VISIBLE:View.GONE);adapterDiagnostics.setText(isWireless()?currentAdapterDiagnostics():"USB selected. Last Bluetooth attempt shown below.");
+        attemptDiagnostics.setText(lastWirelessReport.isEmpty()?"No Bluetooth transfer attempted in this session. Read radio to test the connection.":lastWirelessReport);
+        copyDiagnostics.setEnabled(!busy&&(isWireless()||!lastWirelessReport.isEmpty()));
+    }
+    private void copyWirelessDiagnostics(){
+        String message="HamSpot Bluetooth diagnostics\nEngine: "+getEngineVersion()+" / Android "+Build.VERSION.RELEASE
+            +"\nRadio: "+vendorName+" "+modelName+"\n"+(lastWirelessReport.isEmpty()?currentAdapterDiagnostics():lastWirelessReport);
+        android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("HamSpot Bluetooth diagnostics",message));
+        Toast.makeText(this,"Bluetooth diagnostics copied",Toast.LENGTH_SHORT).show();
+    }
     private TextView connectionHelp, driverInstructions, connectionState, deviceLabel, serialHelp;
     private BluetoothDevice selectedBle;
     private final ArrayList<BluetoothDevice> bleChoices=new ArrayList<>();
@@ -65,7 +96,7 @@ public class EngineActivity extends Activity {
     private final Handler scanHandler=new Handler(Looper.getMainLooper());
     private ArrayAdapter<String> bleNames;
     private static final int BLE_PERMISSIONS=37;
-    private boolean activeBle;
+    private boolean activeBle, activeClassic;
     private File blePendingFolder;
     private int blePendingCount;
     private String blePendingState="";
@@ -92,7 +123,7 @@ public class EngineActivity extends Activity {
     private TextView txt(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.rgb(222,238,247));return t;}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private android.graphics.drawable.GradientDrawable surface(int color,int stroke,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean report=label.equals("Report radio compatibility");boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(report?0xff963c45:0xff247b9e,0,16));states.addState(new int[]{},surface(report?0xff692b36:primary?0xff36b9e9:0xff203747,report?0xffc65b68:primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,report?0xffffdce0:primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
+    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean reading=label.equals("Read radio")||label.equals("Retry read");boolean writingButton=label.equals("Write radio");boolean report=label.equals("Report radio compatibility");boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(writingButton?0xff804650:reading?0xff34765c:report?0xff963c45:0xff247b9e,0,16));states.addState(new int[]{},surface(writingButton?0xff63353d:reading?0xff245b48:report?0xff692b36:primary?0xff36b9e9:0xff203747,writingButton||reading?0:report?0xffc65b68:primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,writingButton?0xffffd2d7:reading?0xffc1f4d8:report?0xffffdce0:primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
     private LinearLayout section(LinearLayout parent,String title){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(14),dp(14),dp(14),dp(4));card.setBackground(surface(0xff152838,0xff30495b,18));add(parent,card);
         TextView label=txt(title,14);label.setTextColor(0xff76cbe8);label.setTypeface(null,android.graphics.Typeface.BOLD);add(card,label);return card;
@@ -160,32 +191,42 @@ public class EngineActivity extends Activity {
         TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle); LinearLayout connectionCard=section(ll,"CONNECTION");
         connectionHelp=txt(genericRead?"Close other programming apps before connecting.": "Radio connection order:\n1. Remove the radio from the charging dock and turn it OFF.\n2. Connect the programming cable to the radio and your phone while the radio is OFF.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed, then read or write.\n\nIf the radio was already on when connected, turn it off and reconnect the cable before powering on. Close other programming apps and disconnect RepeaterBook USB if connected.",15);
         driverInstructions=txt("",15);
-        if(genericRead){
+        if(!invalidSelection){
             TextView label=txt("Connection method",15);label.setTypeface(null,android.graphics.Typeface.BOLD);add(connectionCard,label);
             transportSelector=new RadioGroup(this);transportSelector.setOrientation(LinearLayout.HORIZONTAL);
             transportSelector.setPadding(dp(8),dp(4),dp(8),dp(4));transportSelector.setBackground(surface(0xff203747,0xff38566a,12));
-            usbOption=new RadioButton(this);bleOption=new RadioButton(this);
-            usbOption.setId(View.generateViewId());bleOption.setId(View.generateViewId());
-            usbOption.setText("USB");bleOption.setText("Bluetooth LE");
-            for(RadioButton option:new RadioButton[]{usbOption,bleOption}){
+            usbOption=new RadioButton(this);bleOption=new RadioButton(this);classicOption=new RadioButton(this);
+            usbOption.setId(View.generateViewId());bleOption.setId(View.generateViewId());classicOption.setId(View.generateViewId());
+            usbOption.setText("USB");bleOption.setText("BLE");classicOption.setText("Classic");
+            for(RadioButton option:new RadioButton[]{usbOption,bleOption,classicOption}){
                 option.setTextColor(0xffdceef7);option.setTextSize(15);
                 option.setButtonTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));
                 option.setMinHeight(dp(48));transportSelector.addView(option,new RadioGroup.LayoutParams(0,-2,1f));
             }
-            transportSelector.check(usbOption.getId());add(connectionCard,transportSelector);
+            String preferred=preferredMethod();
+            boolean writeLaunch=Intent.ACTION_SEND.equals(getIntent().getAction());
+            int preferredId=preferred.equals("ble")&&(!writeLaunch||bleUploadAllowed())?bleOption.getId():preferred.equals("classic")&&!writeLaunch?classicOption.getId():usbOption.getId();
+            transportSelector.check(preferredId);add(connectionCard,transportSelector);
+            savedConnection=txt("",13);savedConnection.setTextColor(0xff9fc5d9);add(connectionCard,savedConnection);
         }
         LinearLayout instructionsCard=expandable(connectionCard,"Connection instructions",false);add(instructionsCard,connectionHelp);if(genericRead)add(instructionsCard,driverInstructions);
         deviceLabel=txt("USB cable",15);deviceLabel.setTypeface(null,android.graphics.Typeface.BOLD);add(connectionCard,deviceLabel);
         cables=new Spinner(this);cables.setPadding(dp(12),dp(12),dp(12),dp(12));cables.setBackground(surface(0xff203747,0xff38566a,12));add(connectionCard,cables);
         refresh=button("Refresh USB devices",()->{if(isBle()&&bleCallback!=null){stopBleScan();showScanResults();update();}else scan();});add(connectionCard,refresh);
+        pairClassic=button("Pair adapter in Android settings",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));}catch(Exception e){Toast.makeText(this,"Open Bluetooth settings to pair the adapter.",Toast.LENGTH_LONG).show();}});add(connectionCard,pairClassic);pairClassic.setVisibility(View.GONE);
         connectionState=txt("",14);connectionState.setTextColor(0xff9fc5d9);add(connectionCard,connectionState);connectionState.setVisibility(View.GONE);
-        LinearLayout advanced=expandable(connectionCard,"Advanced serial settings",false);standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);if(!genericRead)add(advanced,standardLines);
+        diagnosticsPanel=new LinearLayout(this);diagnosticsPanel.setOrientation(LinearLayout.VERTICAL);add(connectionCard,diagnosticsPanel);
+        LinearLayout diagnostics=expandable(diagnosticsPanel,"Bluetooth diagnostics",false);
+        adapterDiagnostics=txt("",14);adapterDiagnostics.setTextColor(0xff9fc5d9);add(diagnostics,adapterDiagnostics);
+        attemptDiagnostics=txt("",14);add(diagnostics,attemptDiagnostics);
+        copyDiagnostics=button("Copy Bluetooth diagnostics",()->copyWirelessDiagnostics());add(diagnostics,copyDiagnostics);
+        LinearLayout advanced=expandable(connectionCard,"Advanced serial settings",false);forgetConnection=button("Forget saved connection",()->{connectionPreferences().edit().remove(prefKey("method")).remove(prefKey("ble")).remove(prefKey("classic")).apply();refreshSavedConnection();});add(advanced,forgetConnection);standardLines=new CheckBox(this);standardLines.setText("Standard serial control (DTR / RTS)");standardLines.setTextColor(Color.rgb(222,238,247));standardLines.setChecked(false);if(!genericRead)add(advanced,standardLines);
         relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);if(!genericRead)add(advanced,relaxedTiming);else {serialHelp=txt("Serial timing, baud rate and control lines are managed by the selected CHIRP driver.",14);add(advanced,serialHelp);}
         LinearLayout programming=section(ll,"PROGRAMMING");read=button("Read radio",()->{writing=false;confirm();});add(programming,read);
         if(Intent.ACTION_SEND.equals(getIntent().getAction())&&!invalidSelection&&(!genericRead||genericUpload)){
             add(ll,txt(incomingCsv==null?"No valid HamSpot channel list received. Return to HamSpot and try again.":genericUpload?"HamSpot project received. Only reviewed updates and explicit deletions will be uploaded.":"HamSpot channel list received. Only listed memory slots will be updated; unlisted slots are retained.",15));
             write=button("Write radio",()->new AlertDialog.Builder(this).setTitle(ft65Upload?"Program FT-65R memories?":experimentalUpload?"Experimental programming: "+modelName:genericUpload?"Program TD-H8 memories?":uv17r?"Program UV-17R memories?":"Write UV-5R channels?")
-                 .setMessage(isBle()?"Experimental Bluetooth upload for the exact normal-mode TD-H8. Keep this radio powered on and nearby; do not switch apps or interrupt the transfer. A fresh backup, full change review, per-block acknowledgements and a separate readback are required. Uploads are never automatically retried.":(experimentalUpload?"Experimental: this radio is not hardware verified in HamSpot. Use at your own risk. A failed upload may corrupt radio settings. Export your backup and follow the driver instructions.\n\n":"")+"Connect while OFF, then power ON outside the charging dock. "+"A fresh backup and complete change review are required. Verification will follow the upload. For Baofeng radios you will be asked to power-cycle first."+" No write packets will be sent until approval.")
+                 .setMessage(isBle()?"Selected device: "+cables.getSelectedItem()+"\n\nBluetooth upload for the hardware-tested normal-mode TD-H8. Keep this radio powered on and nearby; do not switch apps or interrupt the transfer. A fresh backup, full change review, per-block acknowledgements and a separate readback are required. Uploads are never automatically retried.":(experimentalUpload?"Experimental: this radio is not hardware verified in HamSpot. Use at your own risk. A failed upload may corrupt radio settings. Export your backup and follow the driver instructions.\n\n":"")+"Connect while OFF, then power ON outside the charging dock. "+"A fresh backup and complete change review are required. Verification will follow the upload. For Baofeng radios you will be asked to power-cycle first."+" No write packets will be sent until approval.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Read and review",(d,w)->{writing=true;begin();}).show());
             add(programming,write);
         }
@@ -193,7 +234,7 @@ public class EngineActivity extends Activity {
             .setMessage("The last readback does not match the reviewed image. Inspect the radio and saved backups before continuing. Acknowledging is not verification; it only allows a new reviewed upload with a fresh backup.")
             .setNegativeButton("Cancel",null).setPositiveButton("I inspected the radio", (d,w)->acknowledgeBleMismatch()).show());
         add(programming,acknowledgeBle);acknowledgeBle.setVisibility(View.GONE);
-        retry=button("Retry read",()->{scan();if(!isBle()&&!choices.isEmpty()){writing=false;confirm();}});add(programming,retry);retry.setVisibility(View.GONE);
+        retry=button("Retry read",()->{scan();if(!isWireless()&&!choices.isEmpty()){writing=false;confirm();}});add(programming,retry);retry.setVisibility(View.GONE);
         conflictSettings=button("Open RepeaterBook app settings",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:com.zbm2.repeaterbook")));}catch(Exception e){startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));}});add(programming,conflictSettings);conflictSettings.setVisibility(View.GONE);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff36b9e9));add(programming,progress);
         status=txt("Loading the official CHIRP driver...",16);status.setPadding(dp(16),dp(14),dp(16),dp(14));status.setBackground(surface(0xff203747,0xff38566a,16));add(programming,status);
@@ -202,7 +243,7 @@ public class EngineActivity extends Activity {
         exportCsv=button("Export memories (CHIRP CSV)",()->export("memories.csv","text/csv",21));add(backups,exportCsv);
         exportImage=button("Export original radio image",()->export("original.img","application/octet-stream",22));add(backups,exportImage);
         LinearLayout support=section(ll,"SUPPORT");add(support,button("Report radio compatibility",()->{
-            String message="HamSpot Programming Engine compatibility report\nRadio: "+vendorName+" "+modelName+"\nCHIRP driver: "+(driverId==null?"Dedicated":driverId)+"\nEngine: "+getEngineVersion()+" / CHIRP 8e8626a6fe53\nTransport: "+(activeBle?"Bluetooth LE":"USB")+"\nAndroid: "+Build.VERSION.RELEASE+"\nOutcome: "+compatibilityOutcome+"\nDescribe the issue and connection: ";
+            String message="HamSpot Programming Engine compatibility report\nRadio: "+vendorName+" "+modelName+"\nCHIRP driver: "+(driverId==null?"Dedicated":driverId)+"\nEngine: "+getEngineVersion()+" / CHIRP 8e8626a6fe53\nTransport: "+(activeClassic?"Bluetooth Classic SPP":activeBle?"Bluetooth LE":"USB")+"\nAndroid: "+Build.VERSION.RELEASE+"\nOutcome: "+compatibilityOutcome+"\nDescribe the issue and connection: ";
             Intent report=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"HamSpot radio compatibility").putExtra(Intent.EXTRA_TEXT,message);
             startActivity(Intent.createChooser(report,"Share compatibility report"));
         }));
@@ -227,7 +268,7 @@ public class EngineActivity extends Activity {
             }else driver=Python.getInstance().getModule("engine").callAttr("self_test").toString();
             final String prompt=instructions;
             final org.json.JSONObject bluetoothRecovery=exactTDH8()?readBlePending():new org.json.JSONObject();
-            runOnUiThread(()->{applyBlePending(bluetoothRecovery);if(blePendingFolder!=null)latest=blePendingFolder;ready=true;status.setText("Ready: "+(uv17r?"UV-17R (UV-17Pro compatibility)":driver)+(genericRead?(verifiedDriver?" - USB hardware-verified channel programming":" - experimental programming, not hardware verified"):" - hardware-verified channel programming"));if(genericRead){driverReadInstructions=prompt;driverInstructions.setText("CHIRP driver instructions:\n"+prompt);}if(blePendingFolder!=null)status.setText(blePendingNotice());update();});
+            runOnUiThread(()->{applyBlePending(bluetoothRecovery);if(blePendingFolder!=null)latest=blePendingFolder;ready=true;status.setText("Ready: "+(uv17r?"UV-17R (UV-17Pro compatibility)":driver)+(genericRead?(verifiedDriver?" - USB hardware-verified channel programming":" - experimental programming, not hardware verified"):" - hardware-verified channel programming"));if(genericRead){driverReadInstructions=prompt;driverInstructions.setText("CHIRP driver instructions:\n"+prompt);}if(isWireless())refreshWirelessInstructions();if(blePendingFolder!=null||bleJournalBlocked)status.setText(blePendingNotice());update();});
         }catch(Throwable e){runOnUiThread(()->{status.setText("Engine initialization failed: "+e.getMessage());update();});}});
     }
     private boolean exactTDH8(){
@@ -249,6 +290,7 @@ public class EngineActivity extends Activity {
         }else{blePendingFolder=null;blePendingCount=0;blePendingState="";}
     }
     private String blePendingNotice(){
+        if(bleJournalBlocked)return "Bluetooth recovery journal unavailable. Writes are blocked until the journal can be checked.";
         return "mismatch".equals(blePendingState)?"Bluetooth READBACK MISMATCH. Inspect the original and readback backups before acknowledging the mismatch. Writes are blocked.":"Bluetooth upload verification pending. Enable Bluetooth programming and read the same radio again, or confirm a USB read of that same radio. Writes are blocked until verified.";
     }
     private String bluetoothKey(BluetoothDevice device)throws Exception{
@@ -296,14 +338,21 @@ public class EngineActivity extends Activity {
     private void scan(){
         if(busy)return;
         stopBleScan();
-        refresh.setText(isBle()?"Scan Bluetooth radios":"Refresh USB devices");
-        deviceLabel.setText(isBle()?"Bluetooth radio (tap to select)":"USB cable");
-        connectionState.setVisibility(isBle()?View.VISIBLE:View.GONE);
-        if(genericRead){
-            connectionHelp.setText(isBle()?"Enable Bluetooth programming on your radio. Keep it nearby and close other programming apps. "+(bleUploadAllowed()?"Experimental TD-H8 writing requires a fresh backup, approval and readback.":"Bluetooth reads only for this operation."):"Connect the programming cable and follow the driver instructions. Close other programming apps first.");
-            driverInstructions.setVisibility(isBle()?View.GONE:View.VISIBLE);
-            serialHelp.setVisibility(isBle()?View.GONE:View.VISIBLE);
+        refresh.setText(isClassic()?"Refresh paired adapters":isBle()?"Scan Bluetooth radios":"Refresh USB devices");
+        deviceLabel.setText(isClassic()?"Paired Bluetooth Classic adapter":isBle()?"Bluetooth LE radio or UART adapter":"USB cable");
+        connectionState.setVisibility(isWireless()?View.VISIBLE:View.GONE);
+        pairClassic.setVisibility(isClassic()?View.VISIBLE:View.GONE);
+        if(isWireless()){
+            refreshWirelessInstructions();
+        }else if(genericRead){
+            connectionHelp.setText("Connect the programming cable and follow the driver instructions. Close other programming apps first.");
+        }else{
+            connectionHelp.setText("Radio connection order:\n1. Turn the radio OFF and remove it from the charging dock.\n2. Connect the USB programming cable to the radio and phone.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed. Close other programming apps.");
         }
+        driverInstructions.setVisibility(isWireless()?View.GONE:View.VISIBLE);
+        if(serialHelp!=null)serialHelp.setVisibility(isWireless()?View.GONE:View.VISIBLE);
+        standardLines.setVisibility(isWireless()?View.GONE:View.VISIBLE);
+        if(isClassic()){scanClassic();return;}
         if(isBle()){scanBle();return;}
         choices.clear();choices.addAll(UsbSerialProber.getDefaultProber().findAllDrivers(usb));
         ArrayList<String> names=new ArrayList<>();
@@ -311,10 +360,62 @@ public class EngineActivity extends Activity {
         if(names.isEmpty())names.add("No USB cable detected");
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names);cables.setAdapter(adapter);update();
     }
+    private void refreshWirelessInstructions(){
+            int baud=genericRead?driverBaud:uv17r?115200:9600;
+            connectionHelp.setText(isClassic()?"Pair a compatible serial (SPP) adapter in Android settings, connect it to the radio, and configure its serial side for the selected driver ("+baud+" baud, 8N1). Classic is experimental and read-only.":"Enable Bluetooth programming on the radio, or select a compatible BLE UART adapter. Close other programming apps. "+(bleUploadAllowed()?"TD-H8 Bluetooth writing requires a fresh backup, approval and readback.":"Bluetooth reads only; an external adapter must already match the selected radio's serial configuration ("+baud+" baud, 8N1)."));
+    }
     private String getEngineVersion(){
         try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){return "unknown";}
     }
+    private SharedPreferences connectionPreferences(){return getSharedPreferences("radio_connections_v1",MODE_PRIVATE);}
+    // HamSpot projects are currently keyed by make/model; the driver-specific
+    // backup identity is stable for read and write launches of that project.
+    private String prefKey(String field){return backupDirectory().getName()+":"+field;}
+    private String preferredMethod(){
+        String method=connectionPreferences().getString(prefKey("method"),"usb");
+        return "ble".equals(method)||"classic".equals(method)?method:"usb";
+    }
+    private String preferredDevice(){return connectionPreferences().getString(prefKey(isClassic()?"classic":"ble"),"");}
+    private void refreshSavedConnection(){
+        if(savedConnection==null)return;
+        boolean exists=connectionPreferences().contains(prefKey("method"));
+        String method=preferredMethod();
+        savedConnection.setVisibility(exists?View.VISIBLE:View.GONE);
+        savedConnection.setText("Last successful connection: "+("ble".equals(method)?"Bluetooth LE":"classic".equals(method)?"Bluetooth Classic":"USB"));
+        if(forgetConnection!=null){forgetConnection.setVisibility(exists?View.VISIBLE:View.GONE);forgetConnection.setEnabled(!busy);}
+    }
+    private void rememberConnection(boolean ble,boolean classic,BluetoothDevice device){
+        if(invalidSelection)return;
+        try{
+            String method=ble?"ble":classic?"classic":"usb";
+            SharedPreferences.Editor edit=connectionPreferences().edit().putString(prefKey("method"),method);
+            if(ble||classic){
+                String key=bluetoothKey(device);
+                if(key.isEmpty())return;
+                edit.putString(prefKey(method),key);
+            }
+            edit.apply();
+            refreshSavedConnection();
+        }catch(Exception e){android.util.Log.w("HamSpotEngine","Could not retain connection preference",e);}
+    }
+    private boolean matchesRemembered(BluetoothDevice device){
+        try{String key=preferredDevice();return !key.isEmpty()&&key.equals(bluetoothKey(device));}catch(Exception e){return false;}
+    }
+    private void selectRememberedDevice(){
+        if(!isWireless()||busy||cables.getSelectedItemPosition()>0)return;
+        for(int i=0;i<bleChoices.size();i++){
+            if(matchesRemembered(bleChoices.get(i))){cables.setSelection(i+1);return;}
+        }
+    }
+    private boolean selectedRememberedDevice(){
+        int p=cables.getSelectedItemPosition();
+        return p>0&&p<=bleChoices.size()&&matchesRemembered(bleChoices.get(p-1));
+    }
     private boolean isBle(){return transportSelector!=null&&bleOption!=null&&transportSelector.getCheckedRadioButtonId()==bleOption.getId();}
+    private boolean isClassic(){return transportSelector!=null&&classicOption!=null&&transportSelector.getCheckedRadioButtonId()==classicOption.getId();}
+    private boolean isWireless(){return isBle()||isClassic();}
+    private boolean classicPermission(){return Build.VERSION.SDK_INT<31||checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
+    private boolean wirelessPermission(){return isClassic()?classicPermission():blePermission();}
     private boolean blePermission(){
         if(Build.VERSION.SDK_INT>=31)return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;
@@ -327,10 +428,38 @@ public class EngineActivity extends Activity {
     }
     private void showScanResults(){
         if(!isBle()||busy)return;
-        connectionState.setText(bleChoices.isEmpty()?"No nearby BLE devices found. Enable radio Bluetooth programming, then scan again.":bleChoices.size()+" nearby BLE device"+(bleChoices.size()==1?"":"s")+" found. Select your radio. UART indicates a recognized advertised service.");
+        connectionState.setText(selectedRememberedDevice()?"Saved Bluetooth device found and selected. Confirm the device before reading or writing.":bleChoices.isEmpty()?"No nearby BLE devices found. Enable radio Bluetooth programming, then scan again.":bleChoices.size()+" nearby BLE device"+(bleChoices.size()==1?"":"s")+" found. "+(!preferredDevice().isEmpty()&&cables.getSelectedItemPosition()<=0?"Saved device not selected. Choose a radio or scan again.":"Select your radio. UART indicates a recognized advertised service."));
+    }
+    private void scanClassic(){
+        bleChoices.clear();adapterEvidence.clear();
+        bleNames=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new ArrayList<>());
+        bleNames.add("Choose a paired serial adapter");cables.setAdapter(bleNames);update();
+        if(pendingVerificationCount>0||blePendingFolder!=null||bleJournalBlocked){connectionState.setText("Finish the pending verification over its original Bluetooth LE connection or USB first.");return;}
+        if(!classicPermission()){
+            connectionState.setText("Allow Nearby devices access to list paired adapters.");
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},BLE_PERMISSIONS);return;
+        }
+        try{
+            BluetoothManager manager=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter=manager==null?null:manager.getAdapter();
+            if(adapter==null||!adapter.isEnabled()){connectionState.setText("Turn on Bluetooth in Android settings, then refresh.");return;}
+            ArrayList<BluetoothDevice> paired=new ArrayList<>(adapter.getBondedDevices());
+            paired.sort(Comparator.comparing(BluetoothDevice::getAddress));
+            for(BluetoothDevice device:paired){
+                if(device.getType()==BluetoothDevice.DEVICE_TYPE_LE)continue;
+                String name=device.getName(),address=device.getAddress();
+                boolean spp=false;ParcelUuid[] uuids=device.getUuids();
+                if(uuids!=null)for(ParcelUuid id:uuids)if(id.getUuid().equals(UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")))spp=true;
+                adapterEvidence.put(device,spp?"Paired; cached SPP service present":"Paired; SPP service not confirmed");
+                bleChoices.add(device);bleNames.add((name==null||name.isEmpty()?"Paired device":name)+" ("+address.substring(Math.max(0,address.length()-5))+")");
+            }
+            selectRememberedDevice();
+            connectionState.setText(selectedRememberedDevice()?"Saved paired adapter found and selected. Confirm the radio before reading.":bleChoices.isEmpty()?"No paired Classic adapters. Pair the serial adapter in Android settings, then refresh.":"Select the radio's paired SPP adapter. These devices are not yet verified as serial adapters.");
+            update();
+        }catch(Exception e){connectionState.setText("Cannot list paired adapters: "+e.getMessage());update();}
     }
     private void scanBle(){
-        bleChoices.clear();
+        bleChoices.clear();adapterEvidence.clear();
         bleNames=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new ArrayList<>());
         bleNames.add("Choose a Bluetooth radio");cables.setAdapter(bleNames);update();
         if(pendingVerificationCount>0){connectionState.setText("Finish pending upload verification over USB first.");return;}
@@ -366,72 +495,83 @@ public class EngineActivity extends Activity {
             if(bleCallback!=callback||!isBle()||busy||destroyed)return;
             try{
                 BluetoothDevice device=result.getDevice();
-                if(bleChoices.contains(device)||bleChoices.size()>=80)return;
+                if(!bleChoices.contains(device)&&bleChoices.size()>=80)return;
                 ScanRecord record=result.getScanRecord();
                 String name=record==null?null:record.getDeviceName();
                 if(name==null||name.isEmpty())name=device.getName();
-                boolean uart=false;
+                boolean uart=false;ArrayList<String> profiles=new ArrayList<>();
                 if(record!=null&&record.getServiceUuids()!=null)for(ParcelUuid id:record.getServiceUuids()){
                     UUID u=id.getUuid();
-                    uart|=u.equals(BleSerialTransport.FF00)||u.equals(BleSerialTransport.NUS)||u.equals(BleSerialTransport.HM10);
+                    if(u.equals(BleSerialTransport.FF00))profiles.add("FF00 UART");
+                    else if(u.equals(BleSerialTransport.NUS))profiles.add("Nordic UART");
+                    else if(u.equals(BleSerialTransport.HM10))profiles.add("HM-10 UART");
                 }
+                uart=!profiles.isEmpty();
                 if((name==null||name.isEmpty())&&!uart)return;
+                if(uart||!adapterEvidence.containsKey(device))adapterEvidence.put(device,uart?"Advertised service: "+String.join(", ",profiles):"No recognized UART service advertised; GATT connection may still discover one");
+                if(bleChoices.contains(device)){updateDiagnostics();return;}
                 String address=device.getAddress();String suffix=address.substring(Math.max(0,address.length()-5));
                 bleChoices.add(device);bleNames.add((name==null||name.isEmpty()?"BLE UART":name)+(uart?" - UART":"")+" ("+suffix+")");
-                connectionState.setText("Scanning... "+bleChoices.size()+" found. Select your radio or stop the scan.");
+                selectRememberedDevice();
+                connectionState.setText(selectedRememberedDevice()?"Saved Bluetooth device found. Scanning for alternatives...":"Scanning... "+bleChoices.size()+" found. Select your radio or stop the scan.");
                 update();
             }catch(SecurityException ignored){}
         });
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
-        if(code==BLE_PERMISSIONS&&isBle()&&!busy){
-            if(blePermission())scan();
+        if(code==BLE_PERMISSIONS&&isWireless()&&!busy){
+            if(wirelessPermission())scan();
             else {connectionState.setText("Bluetooth permission denied. Allow Nearby devices (or location on older Android), then scan again.");update();}
         }
     }
-    private void update(){refreshPlayUpdate();boolean ble=isBle();boolean available=ble?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0:!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!ble||bleUploadAllowed())&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText(ble&&!bleUploadAllowed()?"Write radio (USB required)":"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
-    private void confirm(){final boolean confirmUsb=!isBle()&&blePendingFolder!=null;new AlertDialog.Builder(this).setTitle(confirmUsb?"Verify the same TD-H8 over USB?":"Read "+modelName+"?").setMessage(confirmUsb?"Confirm this is the same physical radio as the pending Bluetooth upload. Follow the USB connection instructions. This is a fresh read-only verification; no memory writes will be sent.":isBle()?"Selected device: "+cables.getSelectedItem()+"\n\nKeep your radio nearby and powered on in Bluetooth programming mode. This is an experimental read-only connection; no upload will be requested.":genericRead?"Follow the CHIRP driver instructions:\n"+driverReadInstructions+"\n\nRead operation only; keep the cable connected until done.":"Make sure the radio was connected while OFF, then powered ON, outside its charging dock. Read operation only; no upload will be requested. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->{usbBleVerificationConfirmed=confirmUsb;begin();}).show();}
+    private void update(){updateDiagnostics();if(busy)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);refreshPlayUpdate();refreshSavedConnection();boolean ble=isBle(),wireless=isWireless();boolean available=wireless?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0&&(!isClassic()||(blePendingFolder==null&&!bleJournalBlocked)):!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!wireless||(ble&&bleUploadAllowed()))&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText(wireless?(ble&&bleUploadAllowed()?"Write radio":"Write radio (USB required)"):"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);pairClassic.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);classicOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
+    private void confirm(){final boolean confirmUsb=!isWireless()&&blePendingFolder!=null;new AlertDialog.Builder(this).setTitle(confirmUsb?"Verify the same TD-H8 over USB?":"Read "+modelName+"?").setMessage(confirmUsb?"Confirm this is the same physical radio as the pending Bluetooth upload. Follow the USB connection instructions. This is a fresh read-only verification; no memory writes will be sent.":isWireless()?"Selected device: "+cables.getSelectedItem()+"\n\n"+(isClassic()?"Connect the paired SPP adapter to the radio and ensure its serial settings match the selected CHIRP driver. Experimental read only.":exactTDH8()?"Keep your TD-H8 nearby and powered on in Bluetooth programming mode. Read only.":"Use a compatible BLE UART adapter or radio. Ensure the adapter is configured for this radio. Experimental read only.")+" No upload will be requested.":genericRead?"Follow the CHIRP driver instructions:\n"+driverReadInstructions+"\n\nRead operation only; keep the cable connected until done.":"Make sure the radio was connected while OFF, then powered ON, outside its charging dock. Read operation only; no upload will be requested. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->{usbBleVerificationConfirmed=confirmUsb;begin();}).show();}
     private void begin(){
         if(busy)return;
         if(writing&&(blePendingFolder!=null||bleJournalBlocked)){status.setText(blePendingNotice());return;}
-        int position=cables.getSelectedItemPosition();activeBle=isBle();selected=null;selectedBle=null;
-        if(activeBle){
-            if((writing&&!bleUploadAllowed())||!genericRead||pendingVerificationCount>0||position<=0||position>bleChoices.size()||!blePermission())return;
+        int position=cables.getSelectedItemPosition();activeBle=isBle();activeClassic=isClassic();selected=null;selectedBle=null;
+        if(activeBle||activeClassic){
+            if((writing&&(!activeBle||!bleUploadAllowed()))||pendingVerificationCount>0||(activeClassic&&(blePendingFolder!=null||bleJournalBlocked))||position<=0||position>bleChoices.size()||!wirelessPermission())return;
             selectedBle=bleChoices.get(position-1);stopBleScan();connectionState.setText("Selected: "+cables.getSelectedItem());
         }else {
             if(position<0||position>=choices.size())return;
             selected=choices.get(position);
         }
         retry.setVisibility(View.GONE);conflictSettings.setVisibility(View.GONE);busy=true;progress.setProgress(0);update();
-        if(activeBle||usb.hasPermission(selected.getDevice()))runRead();
+        if(activeBle||activeClassic||usb.hasPermission(selected.getDevice()))runRead();
         else {status.setText("Waiting for USB permission... ");try{usb.requestPermission(selected.getDevice(),PendingIntent.getBroadcast(this,0,new Intent(ACTION).setPackage(getPackageName()),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));}catch(Exception e){finishRead(e.toString(),false);}}
     }
     private void runRead(){
-        final boolean useBle=activeBle;final boolean confirmUsbBle=usbBleVerificationConfirmed;usbBleVerificationConfirmed=false;
+        final boolean useBle=activeBle,useClassic=activeClassic,useWireless=useBle||useClassic;final boolean confirmUsbBle=usbBleVerificationConfirmed;usbBleVerificationConfirmed=false;
         final boolean exactBle=exactTDH8();final File exactRoot=exactBle?backupDirectory():null;
-        status.setText(useBle?"Connecting to Bluetooth UART... ":genericRead?"Connecting using CHIRP driver ("+driverBaud+" baud)...":uv17r?"Connecting at 115,200 baud...":"Connecting at 9,600 baud...");
+        status.setText(useClassic?"Connecting to paired Bluetooth SPP adapter... ":useBle?"Connecting to Bluetooth UART... ":genericRead?"Connecting using CHIRP driver ("+driverBaud+" baud)...":uv17r?"Connecting at 115,200 baud...":"Connecting at 9,600 baud...");
         final UsbSerialDriver driver=selected;final BluetoothDevice bluetoothDevice=selectedBle;
         final boolean assertLines=standardLines.isChecked();
+        final String evidence=useWireless?selectedAdapterEvidence():"";final int expected=expectedBaud();
         final boolean pace=relaxedTiming.isChecked(); final boolean upload=writing; final String project=incomingCsv; final String deletes=genericUpload||!genericRead?getIntent().getStringExtra("delete_slots"):null;
         if(!TRANSFER_ACTIVE.compareAndSet(false,true)){finishRead("Another engine transfer is still releasing its connection. Try again shortly.",false);return;}
+        if(useWireless){lastWirelessReport="Bluetooth "+(useClassic?"Classic SPP":"LE")+" attempt in progress...";updateDiagnostics();}
         executor.execute(()->{
+            long started=SystemClock.elapsedRealtime();String stage="Preflight",transport="Not connected",safeError="";
             SerialTransport port=null;SerialBridge bridge=null;
             File folder=null;int count=-1;String failure=null,detectedLabel=null,followupState="",deviceKey="";boolean memoryWriteAttempted=false;
             org.json.JSONObject recoveryBefore=null,recoveryAfter=null;
             try{
                 if(destroyed)throw new IOException("Read canceled");
-                if(exactBle){recoveryBefore=readBlePending();if(upload&&recoveryBefore.has("folder"))throw new IOException("Resolve previous Bluetooth upload verification before writing");}
-                if(useBle&&upload&&!bleUploadAllowed())throw new IOException("Bluetooth upload not authorized for this model");
+                if(exactBle){recoveryBefore=readBlePending();if(useClassic&&recoveryBefore.has("folder"))throw new IOException("Verify the pending Bluetooth LE upload over BLE or USB first");if(upload&&recoveryBefore.has("folder"))throw new IOException("Resolve previous Bluetooth upload verification before writing");}
+                if(useWireless&&upload&&(!useBle||!bleUploadAllowed()))throw new IOException("Bluetooth upload not authorized for this model");
                 if(useBle)deviceKey=bluetoothKey(bluetoothDevice);
-                int baud=genericRead?driverBaud:uv17r?115200:9600;
-                port=useBle?BleSerialTransport.open(EngineActivity.this,bluetoothDevice,baud,upload):UsbSerialTransport.open(usb,driver,baud,assertLines);
+                int baud=expected;stage="Adapter connection / service discovery";
+                port=useClassic?ClassicSerialTransport.open(bluetoothDevice,baud):useBle?BleSerialTransport.open(EngineActivity.this,bluetoothDevice,baud,upload):UsbSerialTransport.open(usb,driver,baud,assertLines);
+                transport=port.name();stage="Radio driver / clone transfer";
                 if(upload&&!port.supportsUpload())throw new IOException("Transport not authorized for upload");
                 Thread.sleep(180);
                 bridge=new SerialBridge(port,!genericRead&&pace); bridge.uv17=uv17r; bridge.uploadRequested=upload; bridge.generic=genericRead;bridge.driverUpload=genericUpload&&upload;bridge.bleDeviceKey=deviceKey;
                 folder=new File(genericRead&&!upload?new File(getNoBackupFilesDir(),"pending_driver_reads"):backupDirectory(),System.currentTimeMillis()+"-"+UUID.randomUUID());
                 if(!folder.mkdirs())throw new IOException("Cannot create backup folder");
                 count=genericUpload&&upload ? Python.getInstance().getModule(experimentalUpload?"experimental_upload":ft65Upload?"ft65_upload":"tdh8_upload").callAttr("write_radio",bridge,folder.getAbsolutePath(),project,driverId,vendorName,modelName,deletes==null?"":deletes).toInt() : genericRead ? Python.getInstance().getModule("universal").callAttr("read_radio",bridge,folder.getAbsolutePath(),driverId,vendorName,modelName).toInt() : upload ? (uv17r?Python.getInstance().getModule("engine").callAttr("write_uv17r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt():Python.getInstance().getModule("engine").callAttr("write_uv5r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt()) : Python.getInstance().getModule("engine").callAttr(uv17r?"read_uv17r":"read_uv5r",bridge,folder.getAbsolutePath()).toInt();
+                stage="Backup and identity checks";
                 if(genericRead&&!upload){
                     org.json.JSONObject identity=readIdentity(folder);
                     String id=identity.getString("id"),vendor=identity.getString("vendor"),model=identity.getString("model");
@@ -443,11 +583,12 @@ public class EngineActivity extends Activity {
                     folder=destination;detectedLabel=vendor+" "+model;
                 }
                 if(!upload){
-                    try{if(exactBle&&recoveryBefore!=null&&recoveryBefore.has("folder"))followupState=Python.getInstance().getModule("write_verification").callAttr("verify_ble_pending",exactRoot.getAbsolutePath(),folder.getAbsolutePath(),deviceKey,confirmUsbBle&&!useBle).toString();
-                    else followupState=Python.getInstance().getModule("write_verification").callAttr("compare_pending",modelName,folder.getAbsolutePath()).toString();}
+                    try{if(exactBle&&recoveryBefore!=null&&recoveryBefore.has("folder"))followupState=Python.getInstance().getModule("write_verification").callAttr("verify_ble_pending",exactRoot.getAbsolutePath(),folder.getAbsolutePath(),deviceKey,confirmUsbBle&&!useWireless).toString();
+                    else if(!useWireless)followupState=Python.getInstance().getModule("write_verification").callAttr("compare_pending",modelName,folder.getAbsolutePath()).toString();}
                     catch(Exception ex){android.util.Log.w("HamSpotEngine","Pending verification could not be compared",ex);}
                 }
             }catch(Throwable e){
+                safeError=WirelessDiagnostics.failureCategory(e.getMessage(),stage);
                 final String diagnostics=bridge==null?"":bridge.summary();
                 memoryWriteAttempted=bridge!=null&&bridge.memoryWriteAttempted; failure=(upload?(memoryWriteAttempted?"Upload failed: ":"Write preparation failed: "):"Read failed: ")+e.getMessage()+"\n"+diagnostics;
                 android.util.Log.w("HamSpotEngine",failure);
@@ -468,18 +609,22 @@ public class EngineActivity extends Activity {
                 }catch(Exception ex){android.util.Log.w("HamSpotEngine","Bluetooth recovery journal unavailable",ex);if(failure==null)failure="Bluetooth recovery journal unavailable; do not write again until checked: "+ex.getMessage();}
                 finally{TRANSFER_ACTIVE.set(false);}
             }
+            final String report=useWireless?WirelessDiagnostics.format(useClassic,evidence,expected,upload,transport,stage,failure==null,count,followupState,safeError,bridge==null?0:bridge.tx,bridge==null?0:bridge.rx,bridge==null?0:bridge.emptyReads,SystemClock.elapsedRealtime()-started):"";
             final File result=folder;final int n=count;final String error=failure;final String identified=detectedLabel;final boolean wrote=memoryWriteAttempted;final String followup=followupState;final org.json.JSONObject before=recoveryBefore,after=recoveryAfter;
             runOnUiThread(()->{
                 if(this.destroyed)return;
+                if(useWireless){lastWirelessReport=report;updateDiagnostics();}
                 if(result!=null&&new File(result,"original.img").isFile()&&(!genericRead||error==null||(genericUpload&&upload))&&pendingUpload==null)latest=result;
                 if(exactBle)applyBlePending(after);
-                compatibilityOutcome=(useBle?"Bluetooth LE ":"USB ")+(upload?"Write":"Read")+(error==null?" completed":" failed");
+                compatibilityOutcome=(useClassic?"Bluetooth Classic SPP ":useBle?"Bluetooth LE ":"USB ")+(upload?"Write":"Read")+(error==null?" completed":" failed");
                 if(error==null){
                     progress.setProgress(100);
                     if(upload){
                         String verification="manual";
                         if((genericUpload||!genericRead)&&n>0){try{File vf=new File(result,"verification.json");if(vf.length()>16384)throw new IOException("Invalid verification report");verification=new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(vf.toPath()),java.nio.charset.StandardCharsets.UTF_8)).getString("state");}catch(Exception ex){verification="pending";}}
                         compatibilityOutcome="Write: "+verification;
+                        if(useWireless){lastWirelessReport+="\nWrite verification: "+(n<0?"Not attempted (canceled)":n==0?"No changes needed":verification);updateDiagnostics();}
+                        if(n==0||"verified".equals(verification)||"channels_verified".equals(verification))rememberConnection(useBle,useClassic,bluetoothDevice);
                         String complete=(useBle?"Bluetooth upload: ":"Upload acknowledged: ")+n+" changed memories. Original backup saved. "+(useBle?"Bluetooth disconnected. ":"USB released. ");
                         String details=verification.equals("verified")?"Automatic readback matched the entire clone image.":verification.equals("channels_verified")?"All channel data and names matched. Non-channel bytes differ; inspect the backup if needed.":verification.equals("mismatch")?"READBACK MISMATCH. Do not retry until you inspect the radio and backup.": (useBle?"Verification pending. Re-enable Bluetooth programming and read the same radio, or verify it over USB. No subsequent upload allowed until resolved.":"Verification pending. Follow the driver instructions, power-cycle if required, and read again before another write.");
                         finishRead(n<0?"Write canceled. Original backup saved. No upload was attempted.":n==0?"No radio changes needed. Fresh backup saved. "+(useBle?"Bluetooth disconnected.":"USB released."):complete+details,true);
@@ -488,6 +633,7 @@ public class EngineActivity extends Activity {
                             pendingVerificationCount=n;pendingUpload=result;update();showPowerCycle();
                         }
                     } else {
+                        if((identified==null||identified.equals(vendorName+" "+modelName))&&!"mismatch".equals(followup)&&!"different_device".equals(followup)&&!"different_model".equals(followup)&&blePendingFolder==null&&!bleJournalBlocked&&(pendingVerificationCount==0||"verified".equals(followup)||"channels_verified".equals(followup)))rememberConnection(useBle,useClassic,bluetoothDevice);
                         if(exactBle&&before!=null&&before.has("folder")&&("verified".equals(followup)||"mismatch".equals(followup))&&Intent.ACTION_SEND.equals(getIntent().getAction()))setResult(RESULT_OK,new Intent().putExtra("written_count",before.optInt("changed")).putExtra("verification",followup));
                         String verificationNotice=followup.equals("verified")?"\nPrevious upload verified: entire clone image matched.":followup.equals("channels_verified")?"\nPrevious upload verified: all channel data and names matched. Non-channel bytes differ.":followup.equals("mismatch")?"\nPrevious upload readback differs. Confirm this is the same radio and inspect the original backup before writing.":"different_device".equals(followup)?"\nThis is not the original Bluetooth device; pending verification remains.": "different_model".equals(followup)?"\nDetected model does not match the pending upload.":blePendingFolder!=null?"\n"+blePendingNotice():"";
                         if(pendingVerificationCount>0&&!followup.isEmpty()){
@@ -496,7 +642,7 @@ public class EngineActivity extends Activity {
                             setResult(RESULT_OK,new Intent().putExtra("written_count",completed).putExtra("verification",followup));
                             if(followup.equals("verified")||followup.equals("channels_verified")){pendingVerificationCount=0;pendingUpload=null;}
                             finishRead("Verification read complete: "+n+" memories. Original pre-write backup retained. USB released."+verificationNotice,true);
-                        }else finishRead("Read complete: "+n+" memories."+(identified==null?"":"\nDetected: "+identified)+"\nOriginal backup saved. "+(useBle?"Bluetooth disconnected.":"USB released.")+verificationNotice,true);
+                        }else finishRead("Read complete: "+n+" memories."+(identified==null?"":"\nDetected: "+identified)+"\nOriginal backup saved. "+(useWireless?"Bluetooth disconnected.":"USB released.")+verificationNotice,true);
                     }
                 }else {if(upload){finishRead(error+(wrote?"\n\nUpload may be incomplete. Retain the backup and read the radio before trying again.":"\n\nNo memory write packets were attempted. Correct the issue and retry."),false);retry.setVisibility(View.GONE);}else finishRead(error,false);}
             });
@@ -551,7 +697,7 @@ public class EngineActivity extends Activity {
             setResult(RESULT_OK,data);finish();
         }catch(Exception e){status.setText("Cannot return CSV: "+e.getMessage());}
     }
-    private void finishRead(String text,boolean success){busy=false;status.setText(text);if(!success){progress.setProgress(0);retry.setVisibility(View.VISIBLE);if(text.startsWith("Read failed:")&&activeBle){status.append("\n\nCheck radio Bluetooth programming mode, proximity and any competing radio app. Scan again before retrying; USB is still available.");}else if(text.startsWith("Read failed:")){conflictSettings.setVisibility(View.VISIBLE);status.append("\n\nFirst, remove the radio from its charging dock. Turn it OFF, reconnect the programming cable, then turn it ON. Refresh USB devices and retry.\n\nPossible USB conflict: RepeaterBook or another app may be accessing the cable. Open the RepeaterBook notification and select Disconnect, then tap Retry read. If that does not work, force-stop the competing app in Android settings or reconnect the cable. This warning does not confirm USB ownership.");}}update();}
+    private void finishRead(String text,boolean success){busy=false;status.setText(text);if(!success){progress.setProgress(0);retry.setText(activeClassic?"Refresh paired adapters":activeBle?"Scan Bluetooth again":"Retry read");retry.setVisibility(View.VISIBLE);if(text.startsWith("Read failed:")&&(activeBle||activeClassic)){status.append("\n\nCheck radio/adapter programming mode, serial configuration, proximity and competing apps. Select the device again before retrying; USB is available.");}else if(text.startsWith("Read failed:")){conflictSettings.setVisibility(View.VISIBLE);status.append("\n\nFirst, remove the radio from its charging dock. Turn it OFF, reconnect the programming cable, then turn it ON. Refresh USB devices and retry.\n\nPossible USB conflict: RepeaterBook or another app may be accessing the cable. Open the RepeaterBook notification and select Disconnect, then tap Retry read. If that does not work, force-stop the competing app in Android settings or reconnect the cable. This warning does not confirm USB ownership.");}}update();}
     public class SerialBridge {
         private final SerialTransport port; private boolean generic, driverUpload, uploadRequested, writesEnabled, reviewApproved, memoryWriteAttempted, uv17; private final ArrayDeque<String> authorizedUV17Frames=new ArrayDeque<>(); private byte[] driverImage; private int nextDriverAddress;private String bleDeviceKey="";
         public boolean requiresSeparateVerification(){return !bleDeviceKey.isEmpty()&&uploadRequested;}
@@ -617,10 +763,10 @@ public class EngineActivity extends Activity {
         }
         public void disableWrites(){writesEnabled=false;authorizedUV17Frames.clear();driverImage=null;}
         private final ArrayDeque<Byte> queue=new ArrayDeque<>();
-        private int tx=0,rx=0,emptyReads=0,pacedWrites;private String firstHeader="";private boolean blockStarted=false;private StringBuilder handshake=new StringBuilder();
+        private int tx=0,rx=0,emptyReads=0,pacedWrites;
         public String transportName(){return "HamSpot "+port.name();}
         public boolean hasHardwareControlLines(){return port.hasHardwareControlLines();}
-        public String summary(){return port.name()+" TX "+tx+" B / RX "+rx+" B / timeouts "+emptyReads+"\nHandshake: "+handshake+"\nFirst block header: "+firstHeader;}
+        public String summary(){return port.name()+" TX "+tx+" B / RX "+rx+" B / short or timed-out reads "+emptyReads+"\nResponse: "+(rx>0?"Bytes received (not proof of valid handshake)":"No bytes received");}
         SerialBridge(SerialTransport p,boolean pace){port=p;pacedWrites=pace?64:0;}
         private void requireGeneric() throws IOException {if(!generic||(uploadRequested&&!driverUpload)||destroyed)throw new IOException("Generic driver transport not authorized");}
         public void configureSerial(int baud,int bits,double stop,String parity)throws IOException{
@@ -633,7 +779,7 @@ public class EngineActivity extends Activity {
         public void setDtr(boolean value)throws IOException{requireGeneric();try{port.setDTR(value);}catch(UnsupportedOperationException ex){if(value)throw new IOException("Cable does not support DTR",ex);}}
         public void setRts(boolean value)throws IOException{requireGeneric();try{port.setRTS(value);}catch(UnsupportedOperationException ex){if(value)throw new IOException("Cable does not support RTS",ex);}}
         public void resetOutput()throws IOException{requireGeneric();port.purgeHwBuffers(true,false);}
-        public int availableBytes()throws IOException{requireGeneric();if(queue.isEmpty()){byte[] buffer=new byte[256];int n=port.read(buffer,1);for(int i=0;i<n;i++)queue.addLast(buffer[i]);}return queue.size();}
+        public int availableBytes()throws IOException{requireGeneric();if(queue.isEmpty()){byte[] buffer=new byte[256];int n=port.read(buffer,1);if(n>0)rx+=n;for(int i=0;i<n;i++)queue.addLast(buffer[i]);}return queue.size();}
         public void writeDriverHex(String hex,int timeout)throws IOException{
             requireGeneric();
             if(hex.length()>131072||hex.length()%2!=0)throw new IOException("Invalid driver frame");
@@ -684,12 +830,10 @@ public class EngineActivity extends Activity {
                 }
                 if(b.length!=1&&(b.length!=4||b[0]!=0x53)&&!block)throw new IOException("Unauthorized serial frame");
             }
-            if(b.length==4)blockStarted=true;
             // Relax only startup USB write pacing; preserve CHIRP protocol
             // timing. Reference: PocketCHIRP GPL engine, b0c751ebe313.
             if(pacedWrites>0){pacedWrites--;SystemClock.sleep(50);}
             if(b.length==20&&b[0]==0x58)memoryWriteAttempted=true;port.write(b,2000);tx+=b.length;
-            if(!blockStarted&&handshake.length()<256)handshake.append(" >").append(hex);
         }
         public void resetInput() throws IOException {if(destroyed)throw new IOException("Transfer canceled");queue.clear();port.purgeHwBuffers(false,true);}
         public String readHex(int count,int timeout)throws IOException{
@@ -701,12 +845,9 @@ public class EngineActivity extends Activity {
                 if(destroyed)throw new IOException("Read canceled");
                 if(!queue.isEmpty()){out.append(String.format(Locale.US,"%02x",queue.removeFirst()&255));n++;continue;}
                 long remaining=deadline-SystemClock.elapsedRealtime();if(remaining<=0)break;
-                int received=port.read(buffer,(int)Math.min(remaining,250));for(int j=0;j<received;j++)queue.addLast(buffer[j]);
+                int received=port.read(buffer,(int)Math.min(remaining,250));if(received>0)rx+=received;for(int j=0;j<received;j++)queue.addLast(buffer[j]);
             }
-            rx+=n;
-            if(blockStarted&&(count==4||(uv17&&count==68))&&firstHeader.isEmpty())firstHeader=out.substring(0,Math.min(8,out.length()));
             if(n<count)emptyReads++;
-            if(!blockStarted&&handshake.length()<256)handshake.append(" <").append(n==0?"timeout":out.toString());
             return out.toString();
         }
         public void report(int current,int max,String message){if(current>0)pacedWrites=0;runOnUiThread(()->{progress.setProgress(max<=0?0:Math.min(100,current*100/max));status.setText(message+" - "+current+" / "+max);});}
