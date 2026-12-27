@@ -1,4 +1,4 @@
-# HamSpot adaptation of NeumannTechTips/baofeng-5rh-pro-chirp commit c3e2493ad3ee6f8060beb4be0c74e35f4964c767 (GPL v2 or later); display name and read-only gate.
+# HamSpot adaptation of NeumannTechTips/baofeng-5rh-pro-chirp commit c3e2493ad3ee6f8060beb4be0c74e35f4964c767 (GPL v2 or later); display name and experimental USB upload integration.
 # Copyright 2025 Mike Iacovacci <ascendr@linuxmail.org>
 #
 # Baofeng BF-5RH-Pro (UV-5RH Pro) driver for CHIRP issue #11669
@@ -512,7 +512,7 @@ def do_upload(radio):
     serial = radio.pipe
     xor = random.randint(1, 255)
     try:
-        if len(radio._mmap) < IMAGE_SZ:
+        if len(radio._mmap) != IMAGE_SZ:
             raise errors.RadioError(
                 "Image is %d bytes, expected %d - refusing to upload" %
                 (len(radio._mmap), IMAGE_SZ))
@@ -528,6 +528,7 @@ def do_upload(radio):
         do_init(serial, xor)
 
         serial.timeout = 5.0  # 4096-byte blocks need >2 seconds at 19200 baud.
+        serial.write_timeout = 5.0
         status.max = IMAGE_SZ
         status.msg = "Uploading..."
         for i, addr in enumerate(ADDRS):
@@ -752,7 +753,6 @@ class BF5RHPro(chirp_common.CloneModeRadio):
         self.process_mmap()
 
     def sync_out(self):
-        raise errors.RadioError("HamSpot experimental UV-5RH Pro is read-only pending hardware verification")
         try:
             self._rebuild_zones()
             do_upload(self)

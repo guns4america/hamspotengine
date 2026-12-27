@@ -37,6 +37,12 @@ def write_radio(bridge, folder, project, driver_id, vendor, model, deletion_text
         radio.pipe=universal.SerialPipe(bridge,cls,upload=True)
         radio.status_fn=lambda s:bridge.report(int(s.cur),int(s.max),str(s.msg))
         radio.sync_out()
+        if driver_id == "Baofeng_UV-5RH_Pro":
+            # sync_out rebuilds the zone table and updates the programming timestamp.
+            # Verify the actual uploaded image, while retaining the reviewed image separately.
+            actual=folder/"uploaded.tmp"
+            radio.save_mmap(str(actual))
+            os.replace(actual,folder/"prepared.img")
     finally:
         bridge.disableWrites()
     write_verification.save_report(folder/"verification.json",{"state":"pending","reason":"Fresh readback required"})

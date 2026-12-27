@@ -4,6 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import experimental_upload
+import csv
+import io
+import write_verification
+from chirp import chirp_common
 import universal
 from chirp.drivers import baofeng_bf5rhpro as driver
 
@@ -18,6 +22,11 @@ class Bridge:
         self.seed = None
         self.baud = []
         self.blocks = []
+        self.raw = bytearray(b"\xff" * driver.IMAGE_SZ)
+        self.approve = True
+        self.enabled = False
+        self.written = []
+        self.review = ""
     def configureSerial(self, baud, *args):
         self.baud.append(baud)
     def setDtr(self, value): pass
@@ -29,7 +38,8 @@ class Bridge:
         data, self.pending = self.pending[:size], self.pending[size:]
         return data.hex()
     def writeDriverHex(self, hexdata, timeout):
-        data = bytes.fromhex(hexdata)
+        self._frame(bytes.fromhex(hexdata), False, timeout)
+    def _frame(self, data, upload, timeout):
         if data == driver.T_INFO:
             self.pending = b"" if self.fallback else b"A" + bytes(15)
             return
@@ -47,22 +57,81 @@ class Bridge:
             address=int.from_bytes(plain[1:],"big")
             assert address in driver.ADDRS
             self.blocks.append(address)
-            self.pending = encode(b"W"+plain[1:]+b"\xff"*driver.BLK_SZ)
+            start=driver.ADDRS.index(address)*driver.BLK_SZ
+            self.pending = encode(b"W"+plain[1:]+self.raw[start:start+driver.BLK_SZ])
+        elif upload and len(plain)==4+driver.BLK_SZ and plain[0]==0x57:
+            address=int.from_bytes(plain[1:4],"big")
+            assert address in driver.ADDRS and timeout>=5000
+            start=driver.ADDRS.index(address)*driver.BLK_SZ
+            self.raw[start:start+driver.BLK_SZ]=plain[4:]
+            self.written.append(address)
+            self.pending=encode(b"A")
         else:
             raise AssertionError("Unexpected frame in read: "+plain.hex())
-    def writeExperimentalHex(self,*args):
-        raise AssertionError("Upload must be blocked")
+    def confirmWrite(self, review):
+        self.review=review
+        return self.approve
+    def enableExperimentalUpload(self):
+        assert self.approve and self.review and not self.enabled
+        self.enabled=True
+    def disableWrites(self): self.enabled=False
+    def writeExperimentalHex(self, hexdata, timeout):
+        assert self.enabled
+        self._frame(bytes.fromhex(hexdata), True, timeout)
+
+def project():
+    m=chirp_common.Memory(number=640)
+    m.name="TEST"
+    m.freq=146520000
+    m.mode="FM"
+    m.power=driver.BF5RHPro.POWER_LEVELS[0]
+    out=io.StringIO()
+    writer=csv.writer(out)
+    writer.writerow(chirp_common.Memory.CSV_FORMAT)
+    writer.writerow(m.to_csv())
+    return out.getvalue()
 
 class ProTests(unittest.TestCase):
-    def test_catalog_and_write_gate(self):
+    def test_catalog(self):
         entry=universal.selected_entry(ID,"Baofeng",MODEL)
-        self.assertTrue(entry["readOnly"])
+        self.assertFalse(entry["readOnly"])
+        self.assertEqual(entry["minimumEngineVersion"],22)
         self.assertEqual(entry["bounds"],[1,640])
         self.assertIs(universal.driver_for(entry),driver.BF5RHPro)
-        with self.assertRaisesRegex(ValueError,"read-only"):
-            experimental_upload.write_radio(Bridge(),None,None,ID,"Baofeng",MODEL)
-        with self.assertRaisesRegex(Exception,"read-only"):
-            driver.BF5RHPro(None).sync_out()
+    @patch.object(driver.time,"sleep")
+    def test_experimental_upload_and_readback(self,sleep):
+        for fallback in (False,True):
+            with self.subTest(fallback=fallback), tempfile.TemporaryDirectory() as folder:
+                bridge=Bridge(fallback)
+                original=bytes(bridge.raw)
+                write=Path(folder,"001");write.mkdir()
+                read=Path(folder,"002");read.mkdir()
+                self.assertEqual(experimental_upload.write_radio(bridge,str(write),project(),ID,"Baofeng",MODEL),1)
+                self.assertIn("EXPERIMENTAL",bridge.review)
+                self.assertFalse(bridge.enabled)
+                self.assertEqual(bridge.written,driver.ADDRS)
+                self.assertEqual(write_verification._raw(write/"original.img"),original)
+                self.assertEqual(write_verification._raw(write/"prepared.img"),bytes(bridge.raw))
+                self.assertNotEqual(write_verification._raw(write/"review"/"prepared.img"),bytes(bridge.raw))
+                self.assertEqual(universal.read_radio(bridge,str(read),ID,"Baofeng",MODEL),1)
+                self.assertEqual(write_verification.compare_pending(MODEL,str(read)),"verified")
+                radio=driver.BF5RHPro(str(read/"original.img"))
+                self.assertEqual(radio.get_memory(640).name,"TEST")
+                self.assertEqual(int(radio._memobj.zone_hdr.zone_cnt),1)
+    @patch.object(driver.time,"sleep")
+    def test_cancel_or_wrong_identity_prevents_upload(self,sleep):
+        for identity in (b"BF-5RH",b"BF-K6"):
+            with self.subTest(identity=identity), tempfile.TemporaryDirectory() as folder:
+                bridge=Bridge(identity=identity)
+                bridge.approve=False
+                if identity == b"BF-5RH":
+                    self.assertEqual(experimental_upload.write_radio(bridge,folder,project(),ID,"Baofeng",MODEL),-1)
+                    self.assertTrue(Path(folder,"original.img").is_file())
+                else:
+                    with self.assertRaisesRegex(Exception,"Radio Mismatch"):
+                        experimental_upload.write_radio(bridge,folder,project(),ID,"Baofeng",MODEL)
+                self.assertEqual(bridge.written,[])
+                self.assertFalse(bridge.enabled)
     @patch.object(driver.time,"sleep")
     def test_read_and_baud_fallback(self, sleep):
         for fallback in (False,True):

@@ -80,7 +80,7 @@ for key, cls in sorted(directory.DRV_TO_RADIO.items()):
                             bounds=profile["bounds"] if profile else None, features=profile["features"] if profile else None, alias=True))
 for entry in entries:
     if entry["id"] == "Baofeng_UV-5RH_Pro":
-        entry.update(readOnly=True,minimumEngineVersion=21,communitySource="NeumannTechTips/baofeng-5rh-pro-chirp@c3e2493ad3ee6f8060beb4be0c74e35f4964c767")
+        entry.update(readOnly=False,minimumEngineVersion=22,communitySource="NeumannTechTips/baofeng-5rh-pro-chirp@c3e2493ad3ee6f8060beb4be0c74e35f4964c767")
 entries.sort(key=lambda r:(r["vendor"].casefold(),r["model"].casefold(),r["id"]))
 data={"sourceRevision":"8e8626a6fe53", "radios":entries}
 target=root/"app/src/main/python/driver_catalog.json"
