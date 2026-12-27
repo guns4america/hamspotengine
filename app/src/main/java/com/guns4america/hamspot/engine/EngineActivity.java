@@ -229,6 +229,9 @@ public class EngineActivity extends Activity {
         String action=getIntent().getAction();
         boolean programmingRequest=(Intent.ACTION_GET_CONTENT.equals(action)||Intent.ACTION_SEND.equals(action))&&"text/csv".equals(getIntent().getType())&&getIntent().getStringExtra("radio_model")!=null&&!getIntent().getStringExtra("radio_model").trim().isEmpty();
         if(!programmingRequest){showCompanionHome();return;}
+        if(Intent.ACTION_SEND.equals(action)&&"Baofeng_UV-5RH_Pro".equals(getIntent().getStringExtra("chirp_driver_id"))){
+            showCompanionHome();Toast.makeText(this,"UV-5RH Pro is read-only pending hardware testing.",Toast.LENGTH_LONG).show();return;
+        }
         usb=(UsbManager)getSystemService(USB_SERVICE);
         returningCsv=Intent.ACTION_GET_CONTENT.equals(getIntent().getAction())&&"text/csv".equals(getIntent().getType()); uv17r=(returningCsv||Intent.ACTION_SEND.equals(getIntent().getAction()))&&"UV-17R".equals(getIntent().getStringExtra("radio_model"));
         driverId=getIntent().getStringExtra("chirp_driver_id");
@@ -260,7 +263,7 @@ public class EngineActivity extends Activity {
         else registerReceiver(receiver,new IntentFilter(ACTION));
         receiverRegistered=true;
         LinearLayout ll=buildScreen();
-        add(ll,txt(genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP - UV-5R channel programming",16));
+        add(ll,txt("Baofeng_UV-5RH_Pro".equals(driverId)?"Experimental UV-5RH Pro USB read only. Writing requires hardware verification.":genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP - UV-5R channel programming",16));
         TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle); LinearLayout connectionCard=section(ll,"CONNECTION");
         connectionHelp=txt(genericRead?"Close other programming apps before connecting.": "Radio connection order:\n1. Remove the radio from the charging dock and turn it OFF.\n2. Connect the programming cable to the radio and your phone while the radio is OFF.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed, then read or write.\n\nIf the radio was already on when connected, turn it off and reconnect the cable before powering on. Close other programming apps and disconnect RepeaterBook USB if connected.",15);
         driverInstructions=txt("",15);
@@ -279,6 +282,7 @@ public class EngineActivity extends Activity {
             String preferred=preferredMethod();
             boolean writeLaunch=Intent.ACTION_SEND.equals(getIntent().getAction());
             int preferredId=preferred.equals("ble")&&(!writeLaunch||bleUploadAllowed())?bleOption.getId():preferred.equals("classic")&&!writeLaunch?classicOption.getId():usbOption.getId();
+            if("Baofeng_UV-5RH_Pro".equals(driverId)){preferredId=usbOption.getId();bleOption.setEnabled(false);classicOption.setEnabled(false);}
             transportSelector.check(preferredId);add(connectionCard,transportSelector);
             savedConnection=txt("",13);savedConnection.setTextColor(0xff9fc5d9);add(connectionCard,savedConnection);
         }

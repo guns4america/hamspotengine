@@ -10,6 +10,8 @@ import write_verification
 
 def write_radio(bridge, folder, project, driver_id, vendor, model, deletion_text=""):
     entry=universal.selected_entry(driver_id,vendor,model)
+    if entry.get("readOnly"):
+        raise ValueError("This radio is read-only pending hardware verification")
     cls=universal.driver_for(entry)
     folder=Path(folder)
     universal.read_radio(bridge,str(folder),driver_id,vendor,model,True)
