@@ -29,6 +29,28 @@ public class EngineActivity extends Activity {
     private com.google.android.play.core.appupdate.AppUpdateManager playUpdates;
     private com.google.android.play.core.appupdate.AppUpdateInfo playInfo;
     private Button playUpdateButton;
+    private Button openHamSpotButton;
+    private TextView companionStatus;
+    private boolean receiverRegistered;
+    private String hamSpotPackage(){return getPackageName().endsWith(".preview")?"com.guns4america.hamspot.preview":"com.guns4america.hamspot";}
+    private boolean companionAvailable(){try{return getPackageManager().getApplicationInfo(hamSpotPackage(),0).enabled;}catch(PackageManager.NameNotFoundException e){return false;}}
+    private void refreshCompanion(){
+        if(openHamSpotButton==null)return;
+        boolean installed=companionAvailable();
+        openHamSpotButton.setText(installed?"Open HamSpot programming":getPackageName().endsWith(".preview")?"Install HamSpot Preview":"Install HamSpot");
+        companionStatus.setText(installed?"HamSpot connected: installed and available":getPackageName().endsWith(".preview")?"Matching HamSpot Preview is not installed. Ask the developer for the preview build.":"HamSpot is not installed or is disabled.");
+    }
+    private void openHamSpot(){
+        if(companionAvailable()){
+            try{
+                Intent i=new Intent("com.guns4america.hamspot.OPEN_PROGRAMMING").setClassName(hamSpotPackage(),"com.guns4america.hamspot.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);return;
+            }catch(ActivityNotFoundException|SecurityException e){Toast.makeText(this,"Unable to open HamSpot. Check that it is enabled.",Toast.LENGTH_LONG).show();return;}
+        }
+        if(getPackageName().endsWith(".preview")){
+            new AlertDialog.Builder(this).setTitle("HamSpot Preview required").setMessage("Install the matching HamSpot Preview build from the developer. The Play Store release uses the production Engine instead.").setPositiveButton("OK",null).show();
+        }else openCredit("https://play.google.com/store/apps/details?id=com.guns4america.hamspot");
+    }
     private boolean playChecking, playDownloaded, playAvailable, playFlow;
     private final com.google.android.play.core.install.InstallStateUpdatedListener playListener=state->runOnUiThread(()->{
         if(this.destroyed)return;
@@ -50,7 +72,7 @@ public class EngineActivity extends Activity {
         if(!playAvailable||playInfo==null)return;
         try{playFlow=playUpdates.startUpdateFlowForResult(playInfo,this,com.google.android.play.core.appupdate.AppUpdateOptions.newBuilder(com.google.android.play.core.install.model.AppUpdateType.FLEXIBLE).build(),83);refreshPlayUpdate();}catch(Exception e){playFlow=false;Toast.makeText(this,"Unable to start update",Toast.LENGTH_SHORT).show();}
     }
-    @Override protected void onResume(){super.onResume();checkPlayUpdate();}
+    @Override protected void onResume(){super.onResume();refreshCompanion();checkPlayUpdate();}
     private static final String ACTION="com.guns4america.hamspot.engine.USB_PERMISSION";
     private UsbManager usb;
     private UsbSerialDriver selected;
@@ -123,7 +145,7 @@ public class EngineActivity extends Activity {
     private TextView txt(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.rgb(222,238,247));return t;}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private android.graphics.drawable.GradientDrawable surface(int color,int stroke,int radius){android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));if(stroke!=0)d.setStroke(dp(1),stroke);return d;}
-    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean reading=label.equals("Read radio")||label.equals("Retry read");boolean writingButton=label.equals("Write radio");boolean report=label.equals("Report radio compatibility");boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(writingButton?0xff804650:reading?0xff34765c:report?0xff963c45:0xff247b9e,0,16));states.addState(new int[]{},surface(writingButton?0xff63353d:reading?0xff245b48:report?0xff692b36:primary?0xff36b9e9:0xff203747,writingButton||reading?0:report?0xffc65b68:primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,writingButton?0xffffd2d7:reading?0xffc1f4d8:report?0xffffdce0:primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
+    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextSize(15);b.setMinHeight(dp(48));b.setPadding(dp(16),dp(8),dp(16),dp(8));boolean reading=label.equals("Read radio")||label.equals("Retry read");boolean writingButton=label.equals("Write radio");boolean report=label.equals("Report radio compatibility");boolean primary=label.equals("Read radio")||label.equals("Retry read")||label.equals("Use latest read in HamSpot")||label.equals("Open HamSpot programming");android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();states.addState(new int[]{-android.R.attr.state_enabled},surface(0xff243442,0,16));states.addState(new int[]{android.R.attr.state_pressed},surface(writingButton?0xff804650:reading?0xff34765c:report?0xff963c45:0xff247b9e,0,16));states.addState(new int[]{},surface(writingButton?0xff63353d:reading?0xff245b48:report?0xff692b36:primary?0xff36b9e9:0xff203747,writingButton||reading?0:report?0xffc65b68:primary?0:0xff38566a,16));b.setBackground(states);android.content.res.ColorStateList colors=new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{0xff8295a4,writingButton?0xffffd2d7:reading?0xffc1f4d8:report?0xffffdce0:primary?0xff082332:0xffdceef7});b.setTextColor(colors);b.setOnClickListener(v->action.run());return b;}
     private LinearLayout section(LinearLayout parent,String title){
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(14),dp(14),dp(14),dp(4));card.setBackground(surface(0xff152838,0xff30495b,18));add(parent,card);
         TextView label=txt(title,14);label.setTextColor(0xff76cbe8);label.setTypeface(null,android.graphics.Typeface.BOLD);add(card,label);return card;
@@ -145,9 +167,68 @@ public class EngineActivity extends Activity {
         TextView toggle=txt(title,14);toggle.setTextColor(0xff76cbe8);toggle.setTypeface(null,android.graphics.Typeface.BOLD);toggle.setGravity(Gravity.CENTER_VERTICAL);toggle.setMinHeight(dp(48));toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,chevron(open),null);toggle.setClickable(true);toggle.setFocusable(true);toggle.setContentDescription(title+(open?", expanded":", collapsed"));card.addView(toggle,new LinearLayout.LayoutParams(-1,-2));card.addView(content,new LinearLayout.LayoutParams(-1,-2));content.setVisibility(open?View.VISIBLE:View.GONE);
         toggle.setOnClickListener(v->{boolean show=content.getVisibility()!=View.VISIBLE;content.setVisibility(show?View.VISIBLE:View.GONE);toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,chevron(show),null);toggle.setContentDescription(title+(show?", expanded":", collapsed"));});return content;
     }
+    private void openCredit(String url){
+        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
+        catch(android.content.ActivityNotFoundException e){android.widget.Toast.makeText(this,"No browser available",android.widget.Toast.LENGTH_SHORT).show();}
+    }
+    private void showEngineLicense(){
+        try(InputStream in=getAssets().open("COPYING");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buffer=new byte[4096];for(int n;(n=in.read(buffer))!=-1;)out.write(buffer,0,n);
+            ScrollView scroll=new ScrollView(this);
+            TextView license=new TextView(this);
+            license.setPadding(dp(20),dp(12),dp(20),dp(12));
+            license.setText(out.toString("UTF-8"));
+            scroll.addView(license);
+            new AlertDialog.Builder(this).setTitle("GNU GPL version 3").setView(scroll).setPositiveButton("Close",null).show();
+        }catch(IOException e){new AlertDialog.Builder(this).setTitle("License unavailable").setMessage("Unable to open the bundled license. See the Engine source repository.").setPositiveButton("Close",null).show();}
+    }
     private void add(LinearLayout ll,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=(int)(12*getResources().getDisplayMetrics().density);ll.addView(v,p);}
+    private void addCredits(LinearLayout ll){
+        LinearLayout credits=expandable(ll,"CREDITS & LICENSES",false);
+        add(credits,txt("Thanks to the CHIRP contributors. This independent GPL-3.0-or-later engine includes CHIRP drivers from revision 8e8626a6fe53.",14));
+        add(credits,button("CHIRP project",()->openCredit("https://github.com/kk7ds/chirp")));
+        add(credits,button("HamSpot Engine source",()->openCredit("https://github.com/guns4america/hamspotengine")));
+        add(credits,button("Read GPL v3 license",()->showEngineLicense()));
+        add(credits,txt("PocketCHIRP provided a transport timing research reference. USB serial transport uses usb-serial-for-android; Python integration uses Chaquopy.",14));
+        add(credits,button("PocketCHIRP",()->openCredit("https://github.com/mjwgeek/PocketCHIRP")));
+        add(credits,button("USB serial library",()->openCredit("https://github.com/mik3y/usb-serial-for-android")));
+        add(credits,button("Chaquopy",()->openCredit("https://chaquo.com/chaquopy/")));
+    }
+    private LinearLayout buildScreen(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout ll=new LinearLayout(this);ll.setOrientation(LinearLayout.VERTICAL);ll.setPadding(dp(16),dp(20),dp(16),dp(20));ll.setBackgroundColor(Color.rgb(13,25,38));
+                scroll.setFillViewport(true);scroll.setBackgroundColor(Color.rgb(13,25,38));
+        scroll.setOnApplyWindowInsetsListener((v,insets)->{
+            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);}
+            else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        scroll.addView(ll);setContentView(scroll);scroll.requestApplyInsets();
+        TextView heading=txt("HamSpot Engine",26);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setTextColor(0xff36b9e9);add(ll,heading); TextView versionLabel=txt("RADIO PROGRAMMING  /  v"+getEngineVersion(),12);versionLabel.setTextColor(0xff9fc5d9);add(ll,versionLabel); if(getPackageName().equals("com.guns4america.hamspotengine")){playUpdateButton=button("Engine update available - download",()->requestPlayUpdate());add(ll,playUpdateButton);playUpdateButton.setVisibility(View.GONE);playUpdates=com.google.android.play.core.appupdate.AppUpdateManagerFactory.create(this);playUpdates.registerListener(playListener);}
+        return ll;
+    }
+    private void showCompanionHome(){
+        LinearLayout ll=buildScreen();
+        LinearLayout card=section(ll,"START IN HAMSPOT");
+        TextView title=txt("Program any supported radio",21);title.setTypeface(null,android.graphics.Typeface.BOLD);add(card,title);
+        add(card,txt("The Engine is HamSpot's companion for radio programming. Select your radio model, create or open a memory project, and choose Read or Write in the main HamSpot app. HamSpot will open the correct driver here automatically.",16));
+        companionStatus=txt("",14);companionStatus.setTextColor(0xff9fc5d9);add(card,companionStatus);
+        openHamSpotButton=button("Open HamSpot programming",()->openHamSpot());add(card,openHamSpotButton);refreshCompanion();
+        add(card,txt("In HamSpot: Radio > Programming > Projects.",14));
+        LinearLayout advanced=expandable(ll,"Engine diagnostics",false);
+        add(advanced,txt("Engine v"+getEngineVersion()+" / Android "+Build.VERSION.RELEASE+"\nNo radio selected. Driver and transport diagnostics are available after starting a read or write from HamSpot.",14));
+        add(advanced,button("Copy Engine information",()->{
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("HamSpot Engine information","Engine "+getEngineVersion()+" / Android "+Build.VERSION.RELEASE+"\nHamSpot installed: "+companionAvailable()));
+            Toast.makeText(this,"Engine information copied",Toast.LENGTH_SHORT).show();
+        }));
+        addCredits(ll);
+    }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        String action=getIntent().getAction();
+        boolean programmingRequest=(Intent.ACTION_GET_CONTENT.equals(action)||Intent.ACTION_SEND.equals(action))&&"text/csv".equals(getIntent().getType())&&getIntent().getStringExtra("radio_model")!=null&&!getIntent().getStringExtra("radio_model").trim().isEmpty();
+        if(!programmingRequest){showCompanionHome();return;}
         usb=(UsbManager)getSystemService(USB_SERVICE);
         returningCsv=Intent.ACTION_GET_CONTENT.equals(getIntent().getAction())&&"text/csv".equals(getIntent().getType()); uv17r=(returningCsv||Intent.ACTION_SEND.equals(getIntent().getAction()))&&"UV-17R".equals(getIntent().getStringExtra("radio_model"));
         driverId=getIntent().getStringExtra("chirp_driver_id");
@@ -177,16 +258,8 @@ public class EngineActivity extends Activity {
         }
         if(Build.VERSION.SDK_INT>=33)registerReceiver(receiver,new IntentFilter(ACTION),Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,new IntentFilter(ACTION));
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout ll=new LinearLayout(this);ll.setOrientation(LinearLayout.VERTICAL);ll.setPadding(dp(16),dp(20),dp(16),dp(20));ll.setBackgroundColor(Color.rgb(13,25,38));
-                scroll.setFillViewport(true);scroll.setBackgroundColor(Color.rgb(13,25,38));
-        scroll.setOnApplyWindowInsetsListener((v,insets)->{
-            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());v.setPadding(bars.left,bars.top,bars.right,bars.bottom);}
-            else v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        scroll.addView(ll);setContentView(scroll);scroll.requestApplyInsets();
-        TextView heading=txt("HamSpot Engine",26);heading.setTypeface(null,android.graphics.Typeface.BOLD);heading.setTextColor(0xff36b9e9);add(ll,heading); TextView versionLabel=txt("RADIO PROGRAMMING  /  v"+getEngineVersion(),12);versionLabel.setTextColor(0xff9fc5d9);add(ll,versionLabel); if(getPackageName().equals("com.guns4america.hamspotengine")){playUpdateButton=button("Engine update available - download",()->requestPlayUpdate());add(ll,playUpdateButton);playUpdateButton.setVisibility(View.GONE);playUpdates=com.google.android.play.core.appupdate.AppUpdateManagerFactory.create(this);playUpdates.registerListener(playListener);}
+        receiverRegistered=true;
+        LinearLayout ll=buildScreen();
         add(ll,txt(genericRead?(verifiedDriver?"Powered by CHIRP - hardware-verified channel programming":"Powered by CHIRP - experimental driver-controlled programming"):uv17r?"Powered by CHIRP - UV-17Pro compatibility driver (hardware-verified channel programming)":"Powered by CHIRP - UV-5R channel programming",16));
         TextView radioTitle=txt(vendorName+" "+modelName,21);radioTitle.setTypeface(null,android.graphics.Typeface.BOLD);radioTitle.setPadding(dp(16),dp(16),dp(16),dp(16));radioTitle.setBackground(surface(0xff203747,0xff38566a,16));add(ll,radioTitle); LinearLayout connectionCard=section(ll,"CONNECTION");
         connectionHelp=txt(genericRead?"Close other programming apps before connecting.": "Radio connection order:\n1. Remove the radio from the charging dock and turn it OFF.\n2. Connect the programming cable to the radio and your phone while the radio is OFF.\n3. Turn the radio ON and select a quiet channel.\n4. Refresh USB devices if needed, then read or write.\n\nIf the radio was already on when connected, turn it off and reconnect the cable before powering on. Close other programming apps and disconnect RepeaterBook USB if connected.",15);
@@ -247,7 +320,8 @@ public class EngineActivity extends Activity {
             Intent report=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,"HamSpot radio compatibility").putExtra(Intent.EXTRA_TEXT,message);
             startActivity(Intent.createChooser(report,"Share compatibility report"));
         }));
-        add(ll,txt("Experimental writing requires a confirmed HamSpot project and fresh backup. CHIRP is licensed under GPLv3. Source revision 8e8626a6fe53. See project source and COPYING.",14));
+        add(ll,txt("Experimental writing requires a confirmed HamSpot project and fresh backup.",14));
+        addCredits(ll);
         File directory=backupDirectory();
         File[] past=directory.listFiles(f->f.isDirectory()&&new File(f,"original.img").isFile());
         if(past!=null&&past.length>0){Arrays.sort(past,Comparator.comparingLong(File::lastModified).reversed());latest=past[0];}
@@ -856,5 +930,5 @@ public class EngineActivity extends Activity {
     @Override protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(code==83){playFlow=false;playAvailable=false;refreshPlayUpdate();if(result==RESULT_OK)checkPlayUpdate();return;}if(result!=RESULT_OK||data==null||latest==null)return;try(InputStream in=new FileInputStream(new File(latest,code==21?"memories.csv":"original.img"));OutputStream out=getContentResolver().openOutputStream(data.getData())){if(out==null)throw new IOException("Cannot open destination");byte[] b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);status.setText("File exported.");}catch(Exception e){status.setText("Export failed: "+e.getMessage());}}
     @Override public void onBackPressed(){if(busy){Toast.makeText(this,"Wait for the radio transfer to finish.",Toast.LENGTH_SHORT).show();return;}super.onBackPressed();}
     @Override protected void onStop(){super.onStop();if(bleCallback!=null){stopBleScan();if(!busy&&isBle())connectionState.setText("Bluetooth scan paused. Scan again when ready.");}}
-    @Override protected void onDestroy(){destroyed=true;if(playUpdates!=null)playUpdates.unregisterListener(playListener);stopBleScan();unregisterReceiver(receiver);executor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;if(playUpdates!=null)playUpdates.unregisterListener(playListener);stopBleScan();if(receiverRegistered)unregisterReceiver(receiver);executor.shutdownNow();super.onDestroy();}
 }

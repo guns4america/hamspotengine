@@ -11,8 +11,8 @@ android {
   applicationId = "com.guns4america.hamspotengine"
   minSdk = 26
   targetSdk = 36
-  versionCode = 19
-  versionName = "0.19"
+  versionCode = 20
+  versionName = "0.20"
   ndk { abiFilters += listOf("arm64-v8a") }
  }
  signingConfigs { if(uploadSigning.isNotEmpty()) create("upload") { storeFile = rootProject.file(uploadSigning.getProperty("storeFile")); storePassword = uploadSigning.getProperty("storePassword"); keyAlias = uploadSigning.getProperty("keyAlias"); keyPassword = uploadSigning.getProperty("keyPassword") } }
