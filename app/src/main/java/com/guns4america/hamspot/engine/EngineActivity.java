@@ -298,8 +298,8 @@ public class EngineActivity extends Activity {
         relaxedTiming=new CheckBox(this);relaxedTiming.setText("Relaxed startup timing");relaxedTiming.setTextColor(Color.rgb(222,238,247));relaxedTiming.setChecked(true);if(!genericRead)add(advanced,relaxedTiming);else {serialHelp=txt("Serial timing, baud rate and control lines are managed by the selected CHIRP driver.",14);add(advanced,serialHelp);}
         LinearLayout programming=section(ll,"PROGRAMMING");read=button("Read radio",()->{writing=false;confirm();});add(programming,read);
         if(Intent.ACTION_SEND.equals(getIntent().getAction())&&!invalidSelection&&(!genericRead||genericUpload)){
-            add(ll,txt(incomingCsv==null?"No valid HamSpot channel list received. Return to HamSpot and try again.":genericUpload?"HamSpot project received. Only reviewed updates and explicit deletions will be uploaded.":"HamSpot channel list received. Only listed memory slots will be updated; unlisted slots are retained.",15));
-            write=button("Write radio",()->new AlertDialog.Builder(this).setTitle(ft65Upload?"Program FT-65R memories?":experimentalUpload?"Experimental programming: "+modelName:genericUpload?"Program TD-H8 memories?":uv17r?"Program UV-17R memories?":"Write UV-5R channels?")
+            add(ll,txt(incomingCsv==null?"No valid HamSpot channel list received. Return to HamSpot and try again.":"iRadio_UV-98_nicFW880".equals(driverId)?"HamSpot project received. Experimental USB channel programming. Only reviewed changes and explicit deletions are uploaded.":genericUpload?"HamSpot project received. Only reviewed updates and explicit deletions will be uploaded.":"HamSpot channel list received. Only listed memory slots will be updated; unlisted slots are retained.",15));
+            write=button("iRadio_UV-98_nicFW880".equals(driverId)?"Write channels":"Write radio",()->new AlertDialog.Builder(this).setTitle(ft65Upload?"Program FT-65R memories?":experimentalUpload?"Experimental programming: "+modelName:genericUpload?"Program TD-H8 memories?":uv17r?"Program UV-17R memories?":"Write UV-5R channels?")
                  .setMessage(isBle()?"Selected device: "+cables.getSelectedItem()+"\n\nBluetooth upload: native TD-H8 or experimental TD-BL dongle programming of the selected supported radio. Read successfully first to verify the adapter baud. Keep this radio powered on and nearby; do not switch apps or interrupt the transfer. A fresh backup, full change review, per-block acknowledgements and a separate readback are required. Uploads are never automatically retried.":(experimentalUpload?"Experimental: this radio is not hardware verified in HamSpot. Use at your own risk. A failed upload may corrupt radio settings. Export your backup and follow the driver instructions.\n\n":"")+"Connect while OFF, then power ON outside the charging dock. "+"A fresh backup and complete change review are required. Verification will follow the upload. For Baofeng radios you will be asked to power-cycle first."+" No write packets will be sent until approval.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Read and review",(d,w)->{writing=true;begin();}).show());
             add(programming,write);
@@ -602,7 +602,7 @@ public class EngineActivity extends Activity {
             else {connectionState.setText("Bluetooth permission denied. Allow Nearby devices (or location on older Android), then scan again.");update();}
         }
     }
-    private void update(){updateDiagnostics();if(busy)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);refreshPlayUpdate();refreshSavedConnection();boolean ble=isBle(),wireless=isWireless();boolean available=wireless?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0&&(!isClassic()||(blePendingFolder==null&&!bleJournalBlocked)):!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!wireless||(ble&&bleUploadAllowed()))&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText(wireless?(ble&&bleUploadAllowed()?"Write radio":"Write radio (USB required)"):"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);pairClassic.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);classicOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
+    private void update(){updateDiagnostics();if(busy)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);refreshPlayUpdate();refreshSavedConnection();boolean ble=isBle(),wireless=isWireless();boolean available=wireless?cables.getSelectedItemPosition()>0&&cables.getSelectedItemPosition()<=bleChoices.size()&&pendingVerificationCount==0&&(!isClassic()||(blePendingFolder==null&&!bleJournalBlocked)):!choices.isEmpty();read.setEnabled(ready&&!busy&&available);read.setText(blePendingFolder!=null?"Read and verify":"Read radio");if(write!=null){write.setEnabled(ready&&!busy&&(!wireless||(ble&&bleUploadAllowed()))&&available&&incomingCsv!=null&&pendingVerificationCount==0&&blePendingFolder==null&&!bleJournalBlocked);write.setText("iRadio_UV-98_nicFW880".equals(driverId)?(wireless?"Write channels (USB required)":"Write channels"):wireless?(ble&&bleUploadAllowed()?"Write radio":"Write radio (USB required)"):"Write radio");}if(acknowledgeBle!=null){acknowledgeBle.setVisibility("mismatch".equals(blePendingState)?View.VISIBLE:View.GONE);acknowledgeBle.setEnabled(ready&&!busy);}refresh.setEnabled(!busy);pairClassic.setEnabled(!busy);cables.setEnabled(!busy);if(transportSelector!=null){transportSelector.setEnabled(!busy);usbOption.setEnabled(!busy);bleOption.setEnabled(!busy);classicOption.setEnabled(!busy);}if(standardLines!=null)standardLines.setEnabled(!busy);if(relaxedTiming!=null)relaxedTiming.setEnabled(!busy);exportImage.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile());exportCsv.setEnabled(!busy&&latest!=null&&new File(latest,"memories.csv").isFile());if(returnCsv!=null)returnCsv.setEnabled(!busy&&latest!=null&&new File(latest,"original.img").isFile()&&new File(latest,"memories.csv").isFile());}
     private void confirm(){final boolean confirmUsb=blePendingFolder!=null;new AlertDialog.Builder(this).setTitle(confirmUsb?"Verify the same "+modelName+"?":"Read "+modelName+"?").setMessage(confirmUsb?"Confirm this is the same physical radio as the pending Bluetooth upload. For Baofeng, power-cycle the radio first. Keep the same adapter attached, or use USB. This is a fresh read-only verification; no memory writes will be sent.":isWireless()?"Selected device: "+cables.getSelectedItem()+"\n\n"+(isClassic()?"Connect the paired SPP adapter to the radio and ensure its serial settings match the selected CHIRP driver. Experimental read only.":exactTDH8()?"Keep your TD-H8 nearby and powered on in Bluetooth programming mode. Read only.":"Use a compatible BLE UART adapter or radio. Ensure the adapter is configured for this radio. Experimental read only.")+" No upload will be requested.":genericRead?"Follow the CHIRP driver instructions:\n"+driverReadInstructions+"\n\nRead operation only; keep the cable connected until done.":"Make sure the radio was connected while OFF, then powered ON, outside its charging dock. Read operation only; no upload will be requested. Keep the cable connected until done.").setNegativeButton("Cancel",null).setPositiveButton("Read radio",(d,w)->{usbBleVerificationConfirmed=confirmUsb;begin();}).show();}
     private void begin(){
         if(busy)return;
@@ -648,7 +648,7 @@ public class EngineActivity extends Activity {
                 bridge=new SerialBridge(port,!genericRead&&pace); bridge.uv17=uv17r; bridge.uploadRequested=upload; bridge.generic=genericRead;bridge.driverUpload=genericUpload&&upload;bridge.bleDeviceKey=deviceKey;
                 folder=new File(genericRead&&!upload?new File(getNoBackupFilesDir(),"pending_driver_reads"):backupDirectory(),System.currentTimeMillis()+"-"+UUID.randomUUID());
                 if(!folder.mkdirs())throw new IOException("Cannot create backup folder");
-                count=genericUpload&&upload ? Python.getInstance().getModule(experimentalUpload?"experimental_upload":ft65Upload?"ft65_upload":"tdh8_upload").callAttr("write_radio",bridge,folder.getAbsolutePath(),project,driverId,vendorName,modelName,deletes==null?"":deletes).toInt() : genericRead ? Python.getInstance().getModule("universal").callAttr("read_radio",bridge,folder.getAbsolutePath(),driverId,vendorName,modelName).toInt() : upload ? (uv17r?Python.getInstance().getModule("engine").callAttr("write_uv17r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt():Python.getInstance().getModule("engine").callAttr("write_uv5r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt()) : Python.getInstance().getModule("engine").callAttr(uv17r?"read_uv17r":"read_uv5r",bridge,folder.getAbsolutePath()).toInt();
+                count=genericUpload&&upload ? Python.getInstance().getModule("iRadio_UV-98_nicFW880".equals(driverId)?"nicfw_upload":experimentalUpload?"experimental_upload":ft65Upload?"ft65_upload":"tdh8_upload").callAttr("write_radio",bridge,folder.getAbsolutePath(),project,driverId,vendorName,modelName,deletes==null?"":deletes).toInt() : genericRead ? Python.getInstance().getModule("universal").callAttr("read_radio",bridge,folder.getAbsolutePath(),driverId,vendorName,modelName).toInt() : upload ? (uv17r?Python.getInstance().getModule("engine").callAttr("write_uv17r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt():Python.getInstance().getModule("engine").callAttr("write_uv5r",bridge,folder.getAbsolutePath(),project,deletes==null?"":deletes).toInt()) : Python.getInstance().getModule("engine").callAttr(uv17r?"read_uv17r":"read_uv5r",bridge,folder.getAbsolutePath()).toInt();
                 stage="Backup and identity checks";
                 if(genericRead&&!upload){
                     org.json.JSONObject identity=readIdentity(folder);
@@ -669,7 +669,7 @@ public class EngineActivity extends Activity {
                 safeError=WirelessDiagnostics.failureCategory(e.getMessage(),stage);
                 final String diagnostics=bridge==null?"":bridge.summary();
                 memoryWriteAttempted=bridge!=null&&bridge.memoryWriteAttempted; failure=(upload?(memoryWriteAttempted?"Upload failed: ":"Write preparation failed: "):"Read failed: ")+e.getMessage()+"\n"+diagnostics;
-                android.util.Log.w("HamSpotEngine",failure);
+                android.util.Log.w("HamSpotEngine",failure,e);
             }finally{
                 // Release the original transport before a fresh, read-only verification.
                 try{if(port!=null)port.close();}catch(Exception e){android.util.Log.w("HamSpotEngine","Serial close failed",e);}
@@ -749,7 +749,7 @@ public class EngineActivity extends Activity {
     private void showPowerCycle(){
         if(destroyed||isFinishing())return;
         new AlertDialog.Builder(this).setTitle(experimentalUpload?"Prepare radio for verification":"Power-cycle "+modelName)
-            .setMessage(experimentalUpload?"Upload complete. USB has been released. Follow your radio driver instructions to return to normal operation, and power-cycle if required. When ready, tap Verify radio for a fresh read-only clone.":"Upload complete. USB has been released.\n\n1. Turn the radio OFF.\n2. Leave the programming cable connected.\n3. Turn the radio back ON and wait for it to start.\n\nTap Verify radio only when it is back on. Verification reads the radio without writing anything.")
+            .setMessage(experimentalUpload&&!"iRadio_UV-98_nicFW880".equals(driverId)?"Upload complete. USB has been released. Follow your radio driver instructions to return to normal operation, and power-cycle if required. When ready, tap Verify radio for a fresh read-only clone.":"Upload complete. USB has been released.\n\n1. Turn the radio OFF.\n2. Leave the programming cable connected.\n3. Turn the radio back ON and wait for it to start.\n\nTap Verify radio only when it is back on. Verification reads the radio without writing anything.")
             .setNegativeButton("Verify later",null)
             .setPositiveButton("Verify radio",(d,w)->{writing=false;scan();if(!choices.isEmpty()){begin();}else{status.setText("Verification pending. Reconnect the cable with the radio OFF, turn it ON, then tap Read radio.");update();}})
             .show();
@@ -784,7 +784,7 @@ public class EngineActivity extends Activity {
     }
     private void finishRead(String text,boolean success){busy=false;status.setText(text);if(!success){progress.setProgress(0);retry.setText(activeClassic?"Refresh paired adapters":activeBle?"Scan Bluetooth again":"Retry read");retry.setVisibility(View.VISIBLE);if(text.startsWith("Read failed:")&&(activeBle||activeClassic)){status.append("\n\nCheck radio/adapter programming mode, serial configuration, proximity and competing apps. Select the device again before retrying; USB is available.");}else if(text.startsWith("Read failed:")){conflictSettings.setVisibility(View.VISIBLE);status.append("\n\nFirst, remove the radio from its charging dock. Turn it OFF, reconnect the programming cable, then turn it ON. Refresh USB devices and retry.\n\nPossible USB conflict: RepeaterBook or another app may be accessing the cable. Open the RepeaterBook notification and select Disconnect, then tap Retry read. If that does not work, force-stop the competing app in Android settings or reconnect the cable. This warning does not confirm USB ownership.");}}update();}
     public class SerialBridge {
-        private final SerialTransport port; private boolean generic, driverUpload, uploadRequested, writesEnabled, reviewApproved, memoryWriteAttempted, uv17; private final ArrayDeque<String> authorizedUV17Frames=new ArrayDeque<>(); private byte[] driverImage; private int nextDriverAddress;private String bleDeviceKey="";
+        private final SerialTransport port; private boolean generic, driverUpload, uploadRequested, writesEnabled, reviewApproved, memoryWriteAttempted, uv17; private final ArrayDeque<String> authorizedUV17Frames=new ArrayDeque<>(); private byte[] driverImage; private NicfwWriteGate nicfwGate; private int nextDriverAddress;private String bleDeviceKey="";
         public boolean requiresSeparateVerification(){return !bleDeviceKey.isEmpty()&&uploadRequested;}
         public String verificationDeviceKey(){return bleDeviceKey;}
         public boolean hasAttemptedMemoryWrite(){return memoryWriteAttempted;}
@@ -797,7 +797,7 @@ public class EngineActivity extends Activity {
                 if(destroyed||expired.get()){response.countDown();return;}
                 AlertDialog dialog=new AlertDialog.Builder(EngineActivity.this)
                     .setTitle(driverUpload||!uv17?"Review full-image upload":"Review channel block upload")
-                    .setMessage(review+"\n\nFresh original image saved. "+(requiresSeparateVerification()?"Keep the radio powered and nearby. Do not interrupt the Bluetooth upload.":"Keep the radio on battery power, cable attached, and do not interrupt the upload."))
+                    .setMessage(review+"\n\nFresh original image saved. "+("iRadio_UV-98_nicFW880".equals(driverId)?"Power-cycle the same radio now, before approving. Leave the cable attached; once upload begins, do not interrupt it.":requiresSeparateVerification()?"Keep the radio powered and nearby. Do not interrupt the Bluetooth upload.":"Keep the radio on battery power, cable attached, and do not interrupt the upload."))
                     .setNegativeButton("Cancel",(d,w)->response.countDown())
                     .setPositiveButton(driverUpload||!uv17?"Upload full image":"Upload reviewed blocks",(d,w)->{approved.set(true);response.countDown();})
                     .setOnCancelListener(d->response.countDown()).create();
@@ -836,17 +836,26 @@ public class EngineActivity extends Activity {
             driverImage=new byte[raw.length()/2];for(int i=0;i<driverImage.length;i++)driverImage[i]=(byte)Integer.parseInt(raw.substring(i*2,i*2+2),16);
             reviewApproved=false;nextDriverAddress=16;writesEnabled=true;
         }
+        public void enableNicfwUpload(String original,String staged)throws IOException{
+            requireGeneric();
+            if(!"iRadio_UV-98_nicFW880".equals(driverId)||!port.hasHardwareControlLines()||!driverUpload||!uploadRequested||!reviewApproved||destroyed||writesEnabled)
+                throw new IOException("nicFW channel upload not authorized");
+            nicfwGate=new NicfwWriteGate(original,staged);
+            reviewApproved=false;writesEnabled=true;
+        }
         public void enableExperimentalUpload()throws IOException{
+            if("iRadio_UV-98_nicFW880".equals(driverId))throw new IOException("Use the reviewed nicFW channel upload");
             if(!port.hasHardwareControlLines()||!generic||!experimentalUpload||!driverUpload||!uploadRequested||!reviewApproved||destroyed||writesEnabled)throw new IOException("Experimental upload not authorized");
             reviewApproved=false;writesEnabled=true;
         }
         public void writeExperimentalHex(String hex,int timeout)throws IOException{
             requireGeneric();
+            if("iRadio_UV-98_nicFW880".equals(driverId))throw new IOException("Unrestricted nicFW upload denied");
             if(!experimentalUpload||!uploadRequested||!writesEnabled||hex==null||hex.length()>2097152||hex.length()%2!=0)throw new IOException("Experimental upload frame not authorized");
             byte[] data=new byte[hex.length()/2];for(int i=0;i<data.length;i++)data[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
             memoryWriteAttempted=true;port.write(data,Math.max(1,Math.min(timeout,30000)));tx+=data.length;
         }
-        public void disableWrites(){writesEnabled=false;authorizedUV17Frames.clear();driverImage=null;}
+        public void disableWrites(){writesEnabled=false;authorizedUV17Frames.clear();driverImage=null;nicfwGate=null;}
         private final ArrayDeque<Byte> queue=new ArrayDeque<>();
         private int tx=0,rx=0,emptyReads=0,pacedWrites;
         public String transportName(){return "HamSpot "+port.name();}
@@ -869,7 +878,13 @@ public class EngineActivity extends Activity {
             requireGeneric();
             if(hex.length()>131072||hex.length()%2!=0)throw new IOException("Invalid driver frame");
             byte[] b=new byte[hex.length()/2];for(int i=0;i<b.length;i++)b[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
-            if(driverUpload&&ft65Upload){
+            if("iRadio_UV-98_nicFW880".equals(driverId)){
+                boolean read=NicfwWriteGate.isReadFrame(b)||hex.equals("aa70002c010000");
+                if(!read){
+                    if(!writesEnabled||nicfwGate==null||!uploadRequested)throw new IOException("nicFW unauthorized write frame");
+                    nicfwGate.authorize(b);memoryWriteAttempted=true;
+                }else if(writesEnabled)throw new IOException("nicFW read/handshake not permitted during approved upload");
+            }else if(driverUpload&&ft65Upload){
                 int address=b.length>=4?((b[1]&255)<<8)|(b[2]&255):-1;
                 boolean read=b.length==4&&b[0]==0x52&&b[3]==16&&address%16==0&&address>=0&&address<0x2150;
                 boolean hello=hex.equals("50524f4752414d")||hex.equals("02");
@@ -920,7 +935,22 @@ public class EngineActivity extends Activity {
             if(pacedWrites>0){pacedWrites--;SystemClock.sleep(50);}
             if(b.length==20&&b[0]==0x58)memoryWriteAttempted=true;port.write(b,2000);tx+=b.length;
         }
-        public void resetInput() throws IOException {if(destroyed)throw new IOException("Transfer canceled");queue.clear();port.purgeHwBuffers(false,true);}
+        public void resetInput() throws IOException {
+            if(destroyed)throw new IOException("Transfer canceled");
+            queue.clear();
+            try {port.purgeHwBuffers(false,true);}
+            catch(UnsupportedOperationException e){
+                if(!"iRadio_UV-98_nicFW880".equals(driverId))throw e;
+                // CH340 does not implement hardware receive purge. Drain a bounded
+                // amount of stale data before the nicFW handshake; never write.
+                byte[] stale=new byte[256];
+                for(int i=0;i<8;i++){
+                    if(destroyed)throw new IOException("Transfer canceled");
+                    if(port.read(stale,20)<=0)return;
+                }
+                throw new IOException("nicFW serial input did not become idle; power-cycle radio and retry");
+            }
+        }
         public String readHex(int count,int timeout)throws IOException{
             if(destroyed)throw new IOException("Read canceled");
             if(count<1||count>8192)throw new IOException("Invalid read size");

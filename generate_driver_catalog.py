@@ -81,6 +81,8 @@ for key, cls in sorted(directory.DRV_TO_RADIO.items()):
 for entry in entries:
     if entry["id"] == "Baofeng_UV-5RH_Pro":
         entry.update(readOnly=False,minimumEngineVersion=22,communitySource="NeumannTechTips/baofeng-5rh-pro-chirp@c3e2493ad3ee6f8060beb4be0c74e35f4964c767")
+from nicfw880 import NicFW880
+entries.append(dict(id=directory.get_driver(NicFW880),module="nicfw880",vendor=NicFW880.VENDOR,model=NicFW880.MODEL,clone=True,fixture=False,readPreview=True,readOnly=True,channelWritePreview=True,detectionFamily=None,bounds=[1,999],features=feature_info(NicFW880(None))))
 entries.sort(key=lambda r:(r["vendor"].casefold(),r["model"].casefold(),r["id"]))
 data={"sourceRevision":"8e8626a6fe53", "radios":entries}
 target=root/"app/src/main/python/driver_catalog.json"

@@ -32,6 +32,8 @@ def compare_pending(model,read_folder):
     # Generic clone backups occupy their own exact driver namespace.
     current=Path(read_folder)
     previous=sorted((p for p in current.parent.iterdir() if p.is_dir() and p.name<current.name and (p/"prepared.img").is_file()),key=lambda p:p.name,reverse=True)
+    if model=="UV-98 (nicFW880)":
+        previous=[p for p in previous if (p/"verification.json").is_file()]
     if not previous:return ""
     write=previous[0]
     status=write/"verification.json"
@@ -46,6 +48,8 @@ def compare_pending(model,read_folder):
     save_report(current/"followup_verification.json",report)
     if report["state"] in ("verified","channels_verified"):
         save_report(followup,report)
+        if model=="UV-98 (nicFW880)":
+            save_report(status,dict(report,transport="nicfw_usb"))
     return report["state"]
 
 
