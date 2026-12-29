@@ -54,12 +54,21 @@ def compare_pending(model,read_folder):
 # address (or an explicitly confirmed same radio over USB) may verify it.
 _BLE_MARKER="ble_upload.json"
 _BLE_PENDING={"in_progress","pending","mismatch"}
-_BLE_STATES=_BLE_PENDING|{"verified","not_started","acknowledged_mismatch"}
+_BLE_STATES=_BLE_PENDING|{"verified","channels_verified","not_started","acknowledged_mismatch"}
 _TDH8_ID=("TIDRADIO_TD-H8","TIDRADIO","TD-H8")
 
 def _exact_tdh8(folder):
     identity=json.loads((Path(folder)/"identity.json").read_text(encoding="utf8"))
     return tuple(identity.get(k) for k in ("id","vendor","model"))==_TDH8_ID
+
+def _ble_image(folder, model):
+    return Path(folder)/("upload.img" if model=="TD-H8" else "prepared.img")
+
+def _valid_ble_model(model):
+    return model in ("TD-H8","UV-5R","UV-17R")
+
+def _valid_ble_count(model, changed):
+    return type(changed) is int and 1<=changed<=({"TD-H8":199,"UV-5R":128,"UV-17R":1000}.get(model,0))
 
 def _read_ble_marker(folder):
     import re
@@ -68,26 +77,27 @@ def _read_ble_marker(folder):
     if marker.stat().st_size>16384:
         raise ValueError("Invalid Bluetooth recovery journal")
     data=json.loads(marker.read_text(encoding="utf8"))
-    if (data.get("state") not in _BLE_STATES or
+    model=data.get("model","TD-H8")
+    if (not _valid_ble_model(model) or data.get("state") not in _BLE_STATES or
         not re.fullmatch(r"[0-9a-f]{64}",str(data.get("deviceKey",""))) or
-        type(data.get("changed")) is not int or not 1<=data["changed"]<=199 or
+        not _valid_ble_count(model,data.get("changed")) or
         type(data.get("acknowledged")) is not bool or
-        not (folder/"upload.img").is_file() or
+        not _ble_image(folder,model).is_file() or
         not (folder/"original.img").is_file()):
         raise ValueError("Invalid Bluetooth recovery journal")
     return data
 
-def begin_ble_upload(folder,device_key,changed):
+def begin_ble_upload(folder,device_key,changed,model="TD-H8"):
     import re
     folder=Path(folder)
-    if (not _exact_tdh8(folder) or not re.fullmatch(r"[0-9a-f]{64}",device_key) or
-        type(changed) is not int or not 1<=changed<=199 or
-        not (folder/"upload.img").is_file() or (folder/_BLE_MARKER).exists()):
+    if (not _valid_ble_model(model) or (model=="TD-H8" and not _exact_tdh8(folder)) or not re.fullmatch(r"[0-9a-f]{64}",device_key) or
+        not _valid_ble_count(model,changed) or not (folder/"original.img").is_file() or
+        not _ble_image(folder,model).is_file() or (folder/_BLE_MARKER).exists()):
         raise ValueError("Cannot create Bluetooth recovery journal")
     if _pending_ble(folder.parent) is not None:
         raise ValueError("Resolve the previous Bluetooth upload before writing again")
     save_report(folder/_BLE_MARKER,{"state":"in_progress","deviceKey":device_key,
-                                   "changed":changed,"acknowledged":False})
+                                   "changed":changed,"acknowledged":False,"model":model})
 
 def mark_ble_not_started(folder):
     folder=Path(folder)
@@ -118,14 +128,16 @@ def pending_ble_info(root):
     folder,data=found
     return json.dumps(dict(data,folder=folder.name))
 
-def verify_ble_pending(root,read_folder,device_key="",usb_confirmed=False):
+def verify_ble_pending(root,read_folder,device_key="",usb_confirmed=False,model="TD-H8",same_radio_confirmed=False):
     found=_pending_ble(root)
     if found is None:return ""
     folder,data=found
     current=Path(read_folder)
     if not usb_confirmed and device_key!=data["deviceKey"]:return "different_device"
-    if not _exact_tdh8(current):return "different_model"
-    report=compare_images("TD-H8",_raw(folder/"upload.img"),_raw(current/"original.img"))
+    if data.get("model","TD-H8")!=model:return "different_model"
+    if model=="TD-H8" and not _exact_tdh8(current):return "different_model"
+    if model!="TD-H8" and not (usb_confirmed or same_radio_confirmed):return "confirmation_required"
+    report=compare_images(model,_raw(_ble_image(folder,model)),_raw(current/"original.img"))
     report.update(transport="ble",upload=folder.name,read=current.name,
                   acknowledged=data["acknowledged"])
     save_report(current/"followup_verification.json",report)

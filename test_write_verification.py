@@ -51,3 +51,33 @@ class VerificationTests(unittest.TestCase):
             verify.save_report(write/"verification.json",{"state":"pending"})
             self.assertEqual(verify.compare_pending("UV-17R",str(read)),"mismatch")
             self.assertFalse((write/"followup_verification.json").exists())
+
+    def test_baofeng_ble_journal_requires_same_adapter_and_confirmation(self):
+        for model,size in (("UV-5R",0x1948),("UV-17R",0x8380)):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as td:
+                root=Path(td);write=root/"001";write.mkdir();read=root/"002";read.mkdir()
+                expected=bytes(size)
+                (write/"original.img").write_bytes(bytes([1])*size)
+                (write/"prepared.img").write_bytes(expected)
+                (read/"original.img").write_bytes(expected)
+                verify.begin_ble_upload(write,"a"*64,1,model)
+                self.assertEqual(json.loads(verify.pending_ble_info(root))["state"],"in_progress")
+                with self.assertRaises(ValueError):
+                    verify.begin_ble_upload(read,"a"*64,1,model)
+                verify.mark_ble_acknowledged(write)
+                self.assertEqual(verify.verify_ble_pending(root,read,"b"*64,False,model,True),"different_device")
+                self.assertEqual(verify.verify_ble_pending(root,read,"a"*64,False,model,False),"confirmation_required")
+                self.assertEqual(verify.verify_ble_pending(root,read,"a"*64,False,model,True),"verified")
+                self.assertEqual(verify.pending_ble_info(root),"{}")
+
+    def test_baofeng_ble_interrupted_and_channel_only_verification(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);write=root/"001";write.mkdir();read=root/"002";read.mkdir()
+            expected=bytes(0x1948)
+            (write/"original.img").write_bytes(expected)
+            (write/"prepared.img").write_bytes(expected)
+            actual=bytearray(expected);actual[0x808]=1
+            (read/"original.img").write_bytes(actual)
+            verify.begin_ble_upload(write,"a"*64,1,"UV-5R")
+            self.assertEqual(verify.verify_ble_pending(root,read,"",True,"UV-5R"),"channels_verified")
+            self.assertEqual(verify.pending_ble_info(root),"{}")

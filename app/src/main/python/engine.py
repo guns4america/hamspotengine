@@ -227,13 +227,18 @@ def write_uv5r(bridge, directory, text, deletion_text=""):
     if not bridge.confirmWrite("%d changed memories; full clone image will be sent. Unlisted channels retained.\n\n" % len(updates) + "\n\n".join(review)):
         return -1
     bridge.report(0, 100, "Uploading reviewed clone image")
-    bridge.enableWrites(edited.hex())
+    separate=_begin_baofeng_ble(bridge,directory,len(updates),"UV-5R")
     try:
+        bridge.enableWrites(edited.hex())
         radio.pipe = AndroidSerial(bridge, writable=True)
         radio.sync_out()
+    except BaseException:
+        if separate and not bridge.hasAttemptedMemoryWrite():
+            write_verification.mark_ble_not_started(directory)
+        raise
     finally:
         bridge.disableWrites()
-    _defer_baofeng_verification(directory)
+    _finish_baofeng_verification(directory,separate)
     return len(updates)
 
 class UV17ReadSerial:
@@ -400,6 +405,7 @@ def write_uv17r(bridge, directory, text, deletion_text=""):
     bridge.report(0,100,"Backup saved; waiting for review")
     if not bridge.confirmWrite("%d changed memories; %d channel blocks. Unlisted channels retained.\n\n" % (len(updates),len(blocks))+"\n\n".join(review)):
         return -1
+    separate=False
     try:
         radio.pipe=UV17ReadSerial(bridge,write_frames=frames)
         driver._do_ident(radio)
@@ -415,16 +421,33 @@ def write_uv17r(bridge, directory, text, deletion_text=""):
             live=driver._crypt(radio._encrsym,response[4:]) if radio._uses_encr else response[4:]
             if live!=original[addr:addr+64]:
                 raise RuntimeError("UV-17R target block changed between reads. No upload attempted; read the radio again.")
+        separate=_begin_baofeng_ble(bridge,directory,len(updates),"UV-17R")
         bridge.enableUV17Write(",".join(frame.hex() for frame in frames))
         for i,frame in enumerate(frames):
             bfc._rawsend(radio,frame)
             if bfc._rawrecv(radio,1)!=b"\x06":
                 raise RuntimeError("Radio rejected channel block %d" % (i+1))
             bridge.report(i+1,len(frames),"Uploading reviewed channel blocks")
+    except BaseException:
+        if separate and not bridge.hasAttemptedMemoryWrite():
+            write_verification.mark_ble_not_started(directory)
+        raise
     finally:
         bridge.disableWrites()
-    _defer_baofeng_verification(directory)
+    _finish_baofeng_verification(directory,separate)
     return len(updates)
+
+def _begin_baofeng_ble(bridge,directory,changed,model):
+    separate=hasattr(bridge,"requiresSeparateVerification") and bridge.requiresSeparateVerification()
+    if separate:
+        write_verification.begin_ble_upload(directory,str(bridge.verificationDeviceKey()),changed,model)
+    return separate
+
+def _finish_baofeng_verification(directory,separate):
+    if separate:
+        write_verification.mark_ble_acknowledged(directory)
+    else:
+        _defer_baofeng_verification(directory)
 
 def _defer_baofeng_verification(directory):
     # These radios need a power cycle after upload. Persist acknowledgment

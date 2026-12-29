@@ -179,7 +179,14 @@ def resolve_detected(entry, requested_cls, detected):
     # Only a family-root selection can resolve to another member. An exact
     # variant selection is never silently changed; do not allow related H3.
     if family!="TIDRADIO_TD-H8" or entry["id"]!=family:
-        raise ValueError("CHIRP detected a different model; choose the exact detected radio")
+        try:
+            detected_id=directory.get_driver(detected)
+        except (KeyError, AttributeError, IndexError, TypeError):
+            detected_id=None
+        detected_entry=next((e for e in catalog() if e["id"]==detected_id),None)
+        label=(detected_entry["vendor"]+" "+detected_entry["model"]) if detected_entry else "unrecognized model"
+        hint=" Choose plain TD-H8 for automatic detection of supported variants." if family=="TIDRADIO_TD-H8" else " Choose the exact detected radio."
+        raise ValueError("CHIRP detected a different model: "+label+" (selected "+entry["vendor"]+" "+entry["model"]+")."+hint)
     from chirp.drivers.tdh8 import TDH8
     if detected not in TDH8.detected_models():
         raise ValueError("Detected radio is not in the TD-H8 family")

@@ -9,6 +9,7 @@ final class WirelessDiagnostics {
     static String failureCategory(String message,String stage){
         String m=message==null?"":message.toLowerCase(Locale.ROOT);
         if(m.contains("no supported bluetooth serial service"))return "No supported UART service discovered";
+        if(m.contains("different model")||m.contains("exact selected radio model"))return "Radio identity differs from selected model";
         if(m.contains("baud")||m.contains("framing")||m.contains("dtr")||m.contains("rts"))return "Serial configuration or hardware control lines unsupported";
         if(m.contains("permission"))return "Bluetooth permission unavailable";
         if(m.contains("subscription")||m.contains("notification")||m.contains("descriptor"))return "BLE notification subscription failed";
@@ -24,7 +25,7 @@ final class WirelessDiagnostics {
         String outcome=!ok?"Failed":upload?(count<0?"Canceled before upload":count==0?"No changes needed":"Upload completed; see verification status"):"Read completed";
         String response=rx>0?"Bytes received; "+(!ok?"driver did not complete":"driver operation completed"):"No bytes received";
         return "Last Bluetooth attempt: "+(upload?"Write":"Read")+" / "+(classic?"Classic SPP":"BLE")
-            +"\n"+evidence+"\nDriver expects "+baud+" baud, 8N1 (adapter baud not measured)"
+            +"\n"+evidence+"\nDriver expects "+baud+" baud, 8N1 (adapter baud shown in transport when verified)"
             +"\nConnected transport: "+transport+"\nResult: "+outcome
             +(!ok?"\nStage: "+stage+(error.isEmpty()?"":" - "+error):"")
             +"\nRadio response: "+response+"\nTX "+tx+" B / RX "+rx+" B / short or timed-out reads "+timeouts

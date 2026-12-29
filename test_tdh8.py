@@ -61,7 +61,7 @@ class TDH8Tests(unittest.TestCase):
                 self.assertTrue(all(f[0]!=0x57 for f in bridge.sent))
     def test_exact_variant_does_not_switch_to_other_mode(self):
         with tempfile.TemporaryDirectory() as folder:
-            with self.assertRaisesRegex(ValueError,"different model"):
+            with self.assertRaisesRegex(ValueError,"different model: TIDRADIO TD-H8-GMRS"):
                 universal.read_radio(self.bridge(tdh8.TDH8_GMRS),folder,"TIDRADIO_TD-H8-HAM","TIDRADIO","TD-H8-HAM")
             self.assertFalse(Path(folder,"original.img").exists())
     def test_unrelated_and_no_fixture_variants_reject(self):

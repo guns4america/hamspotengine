@@ -117,3 +117,9 @@ inspection; no upload is retried automatically. All original and reviewed
 images are retained. 76 Python regression tests pass, including interrupted
 upload, cancelled approval, wrong-device verification, mismatch recovery and
 lost exit-response cases. Physical Bluetooth upload validation is still pending.
+
+## 0.26 external BLE programming (2026-12-28)
+
+Physical read, write and readback were confirmed by the developer on the Baofeng UV-5R, UV-17R and exact normal-mode TIDRADIO TD-H8 using the TIDRADIO TD-BL-2 BLE UART adapter. The identified adapter's separate OEM control channel is used to query baud, correct it during a read session if necessary, and verify it before adapter-based uploads. Upload sessions require complete unsplit radio write frames and do not reset the adapter or retry memory writes automatically. Other radio/adapter combinations are not thereby hardware verified.
+
+Fresh original images and explicit review precede programming. A persistent recovery journal is saved before memory writes, including Baofeng uploads, and blocks further uploads for that radio model until separate read-only verification or explicit mismatch acknowledgement. Power-cycle the Baofeng radio before verification and confirm the same physical radio is attached; the dongle address identifies the adapter, not the radio. Native TD-H8 BLE retains its existing automatic readback path. Exact images and UV-5R channel/name-only matches are reported separately.

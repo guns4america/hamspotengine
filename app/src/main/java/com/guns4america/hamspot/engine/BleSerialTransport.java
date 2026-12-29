@@ -6,6 +6,7 @@ import android.bluetooth.*;
 import android.content.Context;
 import android.os.Build;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -28,10 +29,17 @@ final class BleSerialTransport implements SerialTransport {
     private final BleRxBuffer buffer = new BleRxBuffer(65536);
     private final int expectedBaud;
     private final boolean uploadSession;
+    private int minimumUploadFrame=37;
     private volatile boolean closed;
     private BluetoothGatt gatt;
     private volatile BluetoothGattCharacteristic rx;
-    private BluetoothGattCharacteristic tx;
+    private BluetoothGattCharacteristic tx, controlTx;
+    private volatile BluetoothGattCharacteristic controlRx;
+    private BluetoothGattCharacteristic pendingDescriptor, pendingWrite;
+    private final StringBuilder controlReply = new StringBuilder();
+    private boolean resetPending, resetDisconnected, knownTidradio;
+    private int measuredBaud = -1;
+    private String controlStatus = "";
     private boolean connected, servicesDone, mtuDone, descriptorDone, writeDone;
     private int mtu = 23, serviceStatus, descriptorStatus, writeStatus, writeType;
     private String failure, profile;
@@ -43,12 +51,38 @@ final class BleSerialTransport implements SerialTransport {
 
     static BleSerialTransport open(Context context, BluetoothDevice device, int expectedBaud, boolean uploadSession)
             throws IOException {
+        return open(context,device,expectedBaud,uploadSession,false,37);
+    }
+
+    static BleSerialTransport open(Context context, BluetoothDevice device, int expectedBaud, boolean uploadSession, boolean externalOnly, int minimumUploadFrame)
+            throws IOException {
         if (device == null) throw new IOException("Select a Bluetooth radio first");
         BleSerialTransport session = new BleSerialTransport(expectedBaud, uploadSession);
         boolean opened = false;
         try {
             session.connect(context, device);
-            if (uploadSession && !session.supportsUpload()) throw new IOException("Bluetooth packet size too small for a complete 37-byte TD-H8 write frame (" + session.name() + "). Use USB instead.");
+            session.probeAdapter(device);
+            session.minimumUploadFrame=minimumUploadFrame;
+            if (uploadSession && (externalOnly || session.knownTidradio || (TidradioControl.isTidradio(device.getName()) && !"TIDRADIO".equalsIgnoreCase(device.getName()))) && (!session.knownTidradio || session.measuredBaud!=expectedBaud))
+                throw new IOException("TD-BL adapter baud must be verified first. Read the selected radio before writing.");
+            if (session.measuredBaud > 0 && session.measuredBaud != expectedBaud) {
+                if (uploadSession || !session.knownTidradio || TidradioControl.code(expectedBaud) < 0)
+                    throw new IOException("Adapter baud " + session.measuredBaud + " differs from radio baud " + expectedBaud + ". Use a compatible adapter or read first.");
+                session.changeBaudAndReset(expectedBaud);
+                session.close();
+                try { Thread.sleep(6500); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Bluetooth reconnection canceled", e);
+                }
+                session = new BleSerialTransport(expectedBaud, false);
+                session.connect(context, device);
+                session.probeAdapter(device);
+                if (session.measuredBaud != expectedBaud)
+                    throw new IOException("Could not verify adapter baud after reset. Expected " + expectedBaud + ", measured " + session.measuredBaud);
+                session.controlStatus = "OEM baud corrected and verified";
+            }
+            if (uploadSession && !session.supportsUpload()) throw new IOException("Bluetooth packet size too small for a complete radio write frame (" + session.name() + "). Use USB instead.");
             opened = true;
             return session;
         } catch (SecurityException e) {
@@ -62,6 +96,9 @@ final class BleSerialTransport implements SerialTransport {
         @Override public void onConnectionStateChange(BluetoothGatt source, int status, int state) {
             synchronized (lock) {
                 if (closed) return;
+                if (state == BluetoothProfile.STATE_DISCONNECTED && resetPending) {
+                    resetDisconnected = true; lock.notifyAll(); return;
+                }
                 if (status != OK || state == BluetoothProfile.STATE_DISCONNECTED) {
                     fail("Bluetooth disconnected (GATT status " + status + ")");
                 } else if (state == BluetoothProfile.STATE_CONNECTED) {
@@ -85,14 +122,14 @@ final class BleSerialTransport implements SerialTransport {
         }
         @Override public void onDescriptorWrite(BluetoothGatt source, BluetoothGattDescriptor d, int status) {
             synchronized (lock) {
-                if (closed || rx == null || d.getCharacteristic() != rx ||
+                if (closed || pendingDescriptor == null || d.getCharacteristic() != pendingDescriptor ||
                         !CCCD.equals(d.getUuid())) return;
                 descriptorStatus = status; descriptorDone = true; lock.notifyAll();
             }
         }
         @Override public void onCharacteristicWrite(BluetoothGatt source, BluetoothGattCharacteristic c, int status) {
             synchronized (lock) {
-                if (closed || c != tx) return;
+                if (closed || c != pendingWrite) return;
                 writeStatus = status; writeDone = true; lock.notifyAll();
             }
         }
@@ -106,7 +143,18 @@ final class BleSerialTransport implements SerialTransport {
     };
 
     private void receive(BluetoothGattCharacteristic c, byte[] value) {
-        if (!closed && c == rx) buffer.offer(value);
+        if (closed || value == null) return;
+        if (c == rx) buffer.offer(value);
+        else if (c == controlRx) {
+            synchronized (lock) {
+                for (byte b : value) {
+                    int v = b & 255;
+                    if ((v == 10 || v == 13 || (v >= 32 && v <= 126)) && controlReply.length() < 512)
+                        controlReply.append((char)v);
+                }
+                lock.notifyAll();
+            }
+        }
     }
 
     // Call only while holding lock. A link error is terminal; never retry a possibly sent frame.
@@ -152,24 +200,116 @@ final class BleSerialTransport implements SerialTransport {
             if (serviceStatus != OK) throw new IOException("Bluetooth service discovery failed: " + serviceStatus);
             chooseProfile();
             if (gatt.requestMtu(247)) await(() -> mtuDone, 6000, "negotiating packet size");
-            if (!gatt.setCharacteristicNotification(rx, true))
-                throw new IOException("Could not enable Bluetooth notifications");
-            BluetoothGattDescriptor descriptor = rx.getDescriptor(CCCD);
-            if (descriptor == null) throw new IOException("Bluetooth UART notification descriptor missing");
-            byte[] value = (rx.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
-                    ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
-            boolean started;
-            if (Build.VERSION.SDK_INT >= 33) {
-                started = gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS;
-            } else {
-                descriptor.setValue(value);
-                started = gatt.writeDescriptor(descriptor);
+            subscribe(rx);
+        }
+    }
+
+    // GATT operations are serialized under lock; callbacks match the active characteristic.
+    private void subscribe(BluetoothGattCharacteristic characteristic) throws IOException {
+        if (!gatt.setCharacteristicNotification(characteristic, true))
+            throw new IOException("Could not enable Bluetooth notifications");
+        BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
+        if (descriptor == null) throw new IOException("Bluetooth UART notification descriptor missing");
+        byte[] value = (characteristic.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+        pendingDescriptor = characteristic;
+        descriptorDone = false;
+        boolean started;
+        if (Build.VERSION.SDK_INT >= 33) {
+            started = gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS;
+        } else {
+            descriptor.setValue(value);
+            started = gatt.writeDescriptor(descriptor);
+        }
+        if (!started) throw new IOException("Could not subscribe to Bluetooth UART");
+        await(() -> descriptorDone, 6000, "subscribing to notifications");
+        pendingDescriptor = null;
+        if (descriptorStatus != OK)
+            throw new IOException("Bluetooth notification subscription failed: " + descriptorStatus);
+    }
+
+    private boolean beginWrite(BluetoothGattCharacteristic characteristic, byte[] value, int type) {
+        pendingWrite = characteristic;
+        writeDone = false;
+        if (Build.VERSION.SDK_INT >= 33)
+            return gatt.writeCharacteristic(characteristic, value, type) == BluetoothStatusCodes.SUCCESS;
+        characteristic.setWriteType(type);
+        characteristic.setValue(value);
+        return gatt.writeCharacteristic(characteristic);
+    }
+
+    private String command(String command) throws IOException {
+        controlReply.setLength(0);
+        if (!beginWrite(controlTx, (command + "\r\n").getBytes(StandardCharsets.US_ASCII),
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT))
+            throw new IOException("Adapter control write could not start");
+        await(() -> writeDone, 3000, "writing adapter control command");
+        pendingWrite = null;
+        if (writeStatus != OK) throw new IOException("Adapter control write failed: " + writeStatus);
+        // A missing OEM reply is non-fatal for fixed-baud variants.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500);
+        while (!TidradioControl.ok(controlReply.toString())) {
+            check();
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) break;
+            try { TimeUnit.NANOSECONDS.timedWait(lock, remaining); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Adapter control query canceled", e);
             }
-            if (!started) throw new IOException("Could not subscribe to Bluetooth UART");
-            await(() -> descriptorDone, 6000, "subscribing to notifications");
-            if (descriptorStatus != OK)
-                throw new IOException("Bluetooth notification subscription failed: " + descriptorStatus);
+        }
+        return controlReply.toString();
+    }
+
+    private void probeAdapter(BluetoothDevice device) throws IOException {
+        synchronized (lock) {
+            if (!"FF00 UART".equals(profile)) return;
+            BluetoothGattService service = gatt.getService(FF00);
+            boolean adapterIdentity = TidradioControl.isTidradio(device.getName());
+            BluetoothGattCharacteristic in = service.getCharacteristic(shortUuid("ff21"));
+            BluetoothGattCharacteristic out = service.getCharacteristic(shortUuid("ff22"));
+            if (in == null || out == null || in.getDescriptor(CCCD) == null ||
+                    (in.getProperties() & (BluetoothGattCharacteristic.PROPERTY_NOTIFY |
+                     BluetoothGattCharacteristic.PROPERTY_INDICATE)) == 0 ||
+                    (out.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) == 0) {
+                controlStatus = "OEM baud channel absent";
+                return;
+            }
+            // Do not probe a native radio or an arbitrary FF00 gadget.
+            if (!adapterIdentity) {
+                controlStatus = "OEM channel present, adapter identity not confirmed";
+                return;
+            }
+            knownTidradio = true; controlRx = in; controlTx = out;
+            subscribe(controlRx);
+            String reply = command("AT+BAUD?");
+            measuredBaud = TidradioControl.baud(reply);
+            controlStatus = measuredBaud > 0 ? "OEM baud verified" : "OEM baud query unanswered";
+            // Prefer acknowledged data writes on an identified external programmer.
+            if ((tx.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0)
+                writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+        }
+    }
+
+    private void changeBaudAndReset(int baud) throws IOException {
+        synchronized (lock) {
+            if (uploadSession || !knownTidradio || controlTx == null || TidradioControl.code(baud) < 0)
+                throw new IOException("Adapter baud change not authorized");
+            if (!TidradioControl.ok(command("AT+BAUD=" + TidradioControl.code(baud))))
+                throw new IOException("Adapter did not acknowledge baud configuration");
+            resetPending = true;
+            controlReply.setLength(0);
+            if (!beginWrite(controlTx, "AT+RST\r\n".getBytes(StandardCharsets.US_ASCII),
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT))
+                throw new IOException("Adapter reset could not start");
+            await(() -> writeDone || resetDisconnected, 4000, "resetting adapter baud");
+            // Some TIDRADIO firmware drops the ATT link before Android receives the reset write ACK.
+            // GATT 133 here is an uncertain reset, not a successful baud change.
+            // open() must reconnect and verify the actual baud before any radio data is sent.
+            if (!resetDisconnected && writeStatus != OK && writeStatus != 133)
+                throw new IOException("Adapter reset failed: " + writeStatus);
+            pendingWrite = null;
         }
     }
 
@@ -205,8 +345,13 @@ final class BleSerialTransport implements SerialTransport {
         throw new IOException("No supported Bluetooth serial service. Discovered: " + services);
     }
 
-    @Override public String name() { return "Bluetooth LE (" + profile + ", MTU " + mtu + ")"; }
-    @Override public boolean supportsUpload() { return uploadSession && profile != null && mtu - 3 >= 37; }
+    @Override public String name() {
+        return "Bluetooth LE (" + profile + ", MTU " + mtu +
+                (controlStatus.isEmpty() ? "" : ", " + controlStatus) +
+                (measuredBaud > 0 ? ", adapter " + measuredBaud + " baud" : "") + ")";
+    }
+    @Override public boolean supportsUpload() { return uploadSession && profile != null && mtu - 3 >= minimumUploadFrame; }
+    boolean externalProgrammer() { return knownTidradio; }
     @Override public boolean hasHardwareControlLines() { return false; }
     @Override public int read(byte[] target, int timeoutMs) throws IOException {
         return buffer.read(target, timeoutMs);
@@ -215,6 +360,7 @@ final class BleSerialTransport implements SerialTransport {
         synchronized (lock) {
             check();
             int payload = Math.min(512, mtu - 3);
+            if (knownTidradio && !uploadSession) payload = Math.min(payload, 20);
             // During guarded TD-H8 uploads the entire 37-byte block must fit one GATT write.
             if (uploadSession && source.length > payload) throw new IOException("Bluetooth upload frame exceeds negotiated packet size");
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(1, timeoutMs));
@@ -227,15 +373,7 @@ final class BleSerialTransport implements SerialTransport {
                 }
                 int end = Math.min(source.length, offset + payload);
                 byte[] frame = Arrays.copyOfRange(source, offset, end);
-                writeDone = false;
-                boolean started;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    started = gatt.writeCharacteristic(tx, frame, writeType) == BluetoothStatusCodes.SUCCESS;
-                } else {
-                    tx.setWriteType(writeType);
-                    tx.setValue(frame);
-                    started = gatt.writeCharacteristic(tx);
-                }
+                boolean started = beginWrite(tx, frame, writeType);
                 if (!started) {
                     fail("Bluetooth serial write could not start");
                     throw new IOException(failure);
@@ -245,6 +383,7 @@ final class BleSerialTransport implements SerialTransport {
                     fail("Bluetooth serial write failed: " + writeStatus);
                     throw new IOException(failure);
                 }
+                pendingWrite = null;
                 offset = end;
             }
         }
