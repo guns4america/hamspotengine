@@ -11,12 +11,27 @@ android {
   applicationId = "com.guns4america.hamspotengine"
   minSdk = 26
   targetSdk = 36
-  versionCode = 26
-  versionName = "0.26"
+  versionCode = 27
+  versionName = "0.27"
   ndk { abiFilters += listOf("arm64-v8a") }
  }
  signingConfigs { if(uploadSigning.isNotEmpty()) create("upload") { storeFile = rootProject.file(uploadSigning.getProperty("storeFile")); storePassword = uploadSigning.getProperty("storePassword"); keyAlias = uploadSigning.getProperty("keyAlias"); keyPassword = uploadSigning.getProperty("keyPassword") } }
- buildTypes { release { if(uploadSigning.isNotEmpty()) signingConfig = signingConfigs.getByName("upload") }; debug { applicationIdSuffix = ".preview"; versionNameSuffix = "-preview" } }
+ val optimizedPreview = providers.gradleProperty("engineMinifyPreview").orNull == "true"
+ buildTypes {
+  release {
+   isMinifyEnabled = true
+   isShrinkResources = true
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+   if(uploadSigning.isNotEmpty()) signingConfig = signingConfigs.getByName("upload")
+  }
+  debug {
+   applicationIdSuffix = ".preview"
+   versionNameSuffix = "-preview"
+   isMinifyEnabled = optimizedPreview
+   isShrinkResources = optimizedPreview
+   if(optimizedPreview) proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+  }
+ }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 chaquopy { defaultConfig { version = "3.15" } }
